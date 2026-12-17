@@ -45,6 +45,47 @@ local M = {}
 -- self._open_cat 记录当前打开的分类面板(nil=无,横线完整)。
 -- 二级面板条目扁平化:无长按,原长按次要功能全部为独立条目(见 TOGGLE_BUTTONS);
 -- 底色规则:工具类激活条目(含 矩实/复制/曲填/框擦 变体)浅灰,其余一律白底。
+--- Install bundled plugin SVGs into KOReader icon directories without overwriting
+--- or shadowing KOReader's own stock icons (`not name:match("^dw%.")`).
+function M._installIcons(src_dir, targets, stock_dir, lfs_mod)
+    if lfs_mod.attributes(src_dir, "mode") ~= "directory" then
+        return
+    end
+    for name in lfs_mod.dir(src_dir) do
+        if name:match("%.svg$") then
+            local has_stock = not name:match("^dw%.")
+                and stock_dir
+                and lfs_mod.attributes(stock_dir .. "/" .. name, "mode") == "file"
+            if not has_stock then
+                local f = io.open(src_dir .. "/" .. name, "r")
+                local content = f and f:read("*a")
+                if f then
+                    f:close()
+                end
+                if content then
+                    for _, icons_dir in ipairs(targets) do
+                        local installed = io.open(icons_dir .. "/" .. name, "r")
+                        local existing = installed and installed:read("*a")
+                        if installed then
+                            installed:close()
+                        end
+                        if existing ~= content then
+                            if lfs_mod.attributes(icons_dir, "mode") ~= "directory" then
+                                lfs_mod.mkdir(icons_dir)
+                            end
+                            local w = io.open(icons_dir .. "/" .. name, "w")
+                            if w then
+                                w:write(content)
+                                w:close()
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 function M:_buildToolbar()
     local Screen_w = Screen:getWidth()
     local n = #const.TOOLBAR_ICONS
@@ -61,41 +102,11 @@ function M:_buildToolbar()
         local lfs = require("libs/libkoreader-lfs")
         -- 本模块 = <koplugin>/drawingpad/menus.lua → 图标资源在同级 icons/
         local src_dir = debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$") .. "/icons"
-        local targets = {
+        local stock_dir = "resources/icons/mdlight"
+        M._installIcons(src_dir, {
             DataStorage:getDataDir() .. "/icons",
-            "resources/icons/mdlight",
-        }
-        if lfs.attributes(src_dir, "mode") ~= "directory" then
-            return
-        end
-        for name in lfs.dir(src_dir) do
-            if name:match("%.svg$") then
-                local f = io.open(src_dir .. "/" .. name, "r")
-                local content = f and f:read("*a")
-                if f then
-                    f:close()
-                end
-                if content then
-                    for _, icons_dir in ipairs(targets) do
-                        local installed = io.open(icons_dir .. "/" .. name, "r")
-                        local existing = installed and installed:read("*a")
-                        if installed then
-                            installed:close()
-                        end
-                        if existing ~= content then
-                            if lfs.attributes(icons_dir, "mode") ~= "directory" then
-                                lfs.mkdir(icons_dir)
-                            end
-                            local w = io.open(icons_dir .. "/" .. name, "w")
-                            if w then
-                                w:write(content)
-                                w:close()
-                            end
-                        end
-                    end
-                end
-            end
-        end
+            stock_dir,
+        }, stock_dir, lfs)
     end)
     -- 一行图标按钮(等宽 6 格居中);v61k:取消图标背景反馈(分类高亮灰底/刷新闪烁
     -- 均移除),激活指示只保留顶部横线断口
