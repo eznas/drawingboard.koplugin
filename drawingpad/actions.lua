@@ -106,7 +106,8 @@ function M:_undo()
     end
     if region then
         self:_redrawRegion(region)
-        UIManager:setDirty(self, "partial", region)
+        -- 撤销/重做结果:ui 保灰度且不参与 partial→full 升级闪刷
+        UIManager:setDirty(self, "[partial]", region)
     end
 end
 
@@ -162,7 +163,8 @@ function M:_redo()
     end
     if region then
         self:_redrawRegion(region)
-        UIManager:setDirty(self, "partial", region)
+        -- 撤销/重做结果:ui 保灰度且不参与 partial→full 升级闪刷
+        UIManager:setDirty(self, "[partial]", region)
     end
 end
 
@@ -224,7 +226,7 @@ function M:_save()
             and dlg.button_table.button_by_id["folder_btn"]
         if btn and btn.setText then
             btn:setText(folderLabel(), btn.width)
-            UIManager:setDirty(dlg, "partial")
+            UIManager:setDirty(dlg, "ui")
         end
     end
     dlg = InputDialog:new{
@@ -398,8 +400,8 @@ function M:_doSaveProject(path)
     -- 重开时从原图重建像素——保存不写任何像素文件。
     -- 仅"不可重建"元素(旧格式旋转图/烧平后,_orig 缺失)仍落盘像素副本,
     -- 且不写 sfx(下次加载仍走旧格式路径,避免对已含旋转的 src 二次旋转)
-    for li = 1, 3 do
-        for _, el in ipairs(self.layers[li]) do
+    for _, els in ipairs(self.layers) do
+        for _, el in ipairs(els) do
             if el.kind == "image" then
                 if el._orig then
                     el.sfx = el._sfx or 1
@@ -496,7 +498,7 @@ function M:_saveProject()
             and dlg.button_table.button_by_id["folder_btn"]
         if btn and btn.setText then
             btn:setText(folderLabel(), btn.width)
-            UIManager:setDirty(dlg, "partial")
+            UIManager:setDirty(dlg, "ui")
         end
     end
     dlg = InputDialog:new{
@@ -574,8 +576,9 @@ function M:_openProject()
 end
 
 -- 载入工程(.dwgz = gzip 容器,magic 自检;旧 .drawing 明文兼容):
--- 原位清空三层 元素/撤销/重做 再插入(保持与 layers_* 的引用绑定,
--- v61p 教训:换新表会切断绑定),恢复 显隐/透明度/当前层,整幅重绘
+-- 原位清空各层 元素/撤销/重做 再插入(保持与 layers_* 的引用绑定,
+-- v61p 教训:换新表会切断绑定),恢复 显隐/透明度/当前层,整幅重绘。
+-- 旧工程层数少时,多出的层留空、显隐/透明度取默认
 function M:_loadProject(path)
     local lfs = require("libs/libkoreader-lfs")
     if lfs.attributes(path, "mode") ~= "file" then
@@ -618,8 +621,7 @@ function M:_loadProject(path)
         self:_log("load project: bad data", path)
         return
     end
-    for li = 1, 3 do
-        local els = self.layers[li]
+    for li, els in ipairs(self.layers) do
         for i = #els, 1, -1 do
             els[i] = nil
         end
@@ -654,18 +656,21 @@ function M:_loadProject(path)
             end
         end
     end
-    local function copy3(src, default)
-        local out = { true, true, true }
-        if type(src) == "table" then
-            for i = 1, 3 do
-                out[i] = (src[i] == nil) and default or src[i]
+    -- 逐层拷贝显隐/透明度:缺层或缺值取默认(旧 3 层工程多出的层即走默认)
+    local function copyN(src, default)
+        local out = {}
+        for i = 1, const.LAYER_COUNT do
+            local v = type(src) == "table" and src[i] -- 注意 false 是合法值,不能写 and/or 兜底
+            if v == nil then
+                v = default
             end
+            out[i] = v
         end
         return out
     end
-    self.layer_visible = copy3(data.layer_visible, true)
-    self.layer_alpha = copy3(data.layer_alpha, 1.0)
-    local n = math.max(1, math.min(3, math.floor(tonumber(data.active_layer) or 2)))
+    self.layer_visible = copyN(data.layer_visible, true)
+    self.layer_alpha = copyN(data.layer_alpha, 1.0)
+    local n = math.max(1, math.min(const.LAYER_COUNT, math.floor(tonumber(data.active_layer) or const.LAYER_DEFAULT)))
     self.active_layer = n
     self.elements = self.layers[n]
     self.undo = self.layers_undo[n]
@@ -836,13 +841,15 @@ function M:onCloseWidget()
         if self._category_popup then
             -- 先清 _open_cat,面板自己的 onCloseWidget 就不会再回调 _refreshToolbar
             self._open_cat = nil
-            UIManager:close(self._category_popup, "full")
+            UIManager:close(self._category_popup, "[partial]")
             self._category_popup = nil
         end
         -- 取消所有挂起的定时任务,防止关闭后回调触碰已释放状态
         self:_invalidateTasks()
         -- 还原手势检测的 PAN_THRESHOLD(画板期间调低过;见 gestures._applyGestureTuning)
         self:_restoreGestureTuning()
+        -- 还原波形 waveform_partial(画板期间改过;见 gestures._applyWaveformTuning)
+        self:_restoreWaveformTuning()
         self:_cancelShapePreview()
         self._shape_preview_region = nil
         self._shape_pos = nil

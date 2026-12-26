@@ -92,30 +92,31 @@ scenario("undo/redo roundtrip x50", function(canvas)
     check(#canvas.elements == 1, "stroke survives roundtrip")
 end)
 
--- 3. 撤销 → 切层 → 撤销:两层栈互不污染
+-- 3. 撤销 → 切层 → 撤销:两层栈互不污染(默认层=图层3)
 scenario("undo then switch layer then undo", function(canvas)
+    check(canvas.active_layer == 3 and #canvas.layers == 5, "default layer 3 of 5")
     canvas:_setTool("brush")
-    pan(canvas, 100, 200, 160, 260) -- 层 1 一笔
-    canvas:_undo() -- 撤销层 1
-    check(#canvas.elements == 0, "layer1 emptied")
+    pan(canvas, 100, 200, 160, 260) -- 图层3 一笔
+    canvas:_undo() -- 撤销图层3
+    check(#canvas.elements == 0, "layer3 emptied")
     canvas:_switchLayer(2)
     canvas:_setTool("brush")
-    pan(canvas, 200, 200, 260, 260) -- 层 2 一笔
-    canvas:_undo() -- 撤销层 2
+    pan(canvas, 200, 200, 260, 260) -- 图层2 一笔
+    canvas:_undo() -- 撤销图层2
     check(#canvas.elements == 0, "layer2 emptied, independent stack")
-    canvas:_switchLayer(1)
-    check(#canvas.elements == 0, "layer1 still emptied")
+    canvas:_switchLayer(3)
+    check(#canvas.elements == 0, "layer3 still emptied")
 end)
 
 -- 4. 切层时 redo 栈隔离:新层 redo 为空(不会误放旧层记录),回原层 redo 仍在
 scenario("redo stack isolated across layers", function(canvas)
     canvas:_setTool("brush")
     pan(canvas, 100, 200, 160, 260)
-    canvas:_undo() -- 撤销,默认层 redo 栈有 1 条
-    canvas:_switchLayer(3)
+    canvas:_undo() -- 撤销,默认层(图层3)redo 栈有 1 条
+    canvas:_switchLayer(5)
     canvas:_redo() -- 新层 redo 栈为空,静默无操作
     check(#canvas.elements == 0, "redo on fresh layer is no-op")
-    canvas:_switchLayer(2)
+    canvas:_switchLayer(3)
     canvas:_redo()
     check(#canvas.elements == 1, "redo restores on original layer")
 end)
@@ -169,15 +170,16 @@ scenario("mode toggle roundtrip + v59f", function(canvas)
     hold("width_btn")()
     check(canvas.width_random == true and label("width_btn") == "粗细(☑随机)", "width hold toggles")
     hold("width_btn")()
-    -- 图层:每层单条目,短按切层,长按切隐藏
-    btnOf("layer3_btn").callback()
-    check(canvas.active_layer == 3 and label("layer3_btn") == "●上图层(☐隐藏)"
-        and bg("layer3_btn") == BLB.COLOR_LIGHT_GRAY, "layer3 tap selects + radio ●")
-    hold("layer3_btn")()
-    check(canvas.layer_visible[3] == false and label("layer3_btn") == "●上图层(☑隐藏)",
-        "layer3 hold toggles hide box")
-    hold("layer3_btn")()
-    check(canvas.layer_visible[3] == true, "layer3 visible again")
+    -- 图层:每层单条目(5 层,面板自上而下 图层5…图层1),短按切层,长按切隐藏
+    btnOf("layer5_btn").callback()
+    check(canvas.active_layer == 5 and label("layer5_btn") == "●图层5(☐隐藏)"
+        and bg("layer5_btn") == BLB.COLOR_LIGHT_GRAY, "layer5 tap selects + radio ●")
+    hold("layer5_btn")()
+    check(canvas.layer_visible[5] == false and label("layer5_btn") == "●图层5(☑隐藏)",
+        "layer5 hold toggles hide box")
+    hold("layer5_btn")()
+    check(canvas.layer_visible[5] == true, "layer5 visible again")
+    check(label("layer1_btn") == "○图层1(☐隐藏)", "bottom layer entry named 图层1")
     -- 属性面板无独立"字体"条目(v59g 移入文字编辑对话框)
     local font_btn = canvas:_categoryBt("prop").button_by_id["font_btn"]
     check(font_btn == nil, "font entry removed from prop panel")
@@ -440,8 +442,8 @@ end)
 -- 24b. v61q:当前层空白但其他层有内容,关闭也要弹确认框
 scenario("close with content on other layer shows confirm", function(canvas)
     canvas:_setTool("brush")
-    pan(canvas, 100, 200, 160, 260) -- 默认层(中层)一笔
-    canvas:_switchLayer(3) -- 切到别的层,当前层空白
+    pan(canvas, 100, 200, 160, 260) -- 默认层(图层3)一笔
+    canvas:_switchLayer(5) -- 切到别的层,当前层空白
     check(#canvas.elements == 0, "current layer empty")
     local shown = 0
     local orig_show = UIManager.show
@@ -518,7 +520,7 @@ scenario("selection cleared on layer switch", function(canvas)
     canvas:_setTool("select")
     tap(canvas, 130, 230)
     check(canvas._selected ~= nil, "selected")
-    canvas:_switchLayer(3)
+    canvas:_switchLayer(5) -- 默认层已是 3,切到别的层
     check(canvas._selected == nil, "selection cleared")
 end)
 
@@ -563,9 +565,9 @@ scenario("category bg rule (v59f)", function(canvas)
         "random does not light prop bg")
     canvas:_toggleGrayRandom()
     local layer_bt = canvas:_categoryBt("layer")
-    check(layer_bt.button_by_id["layer2_btn"][1].background == BLB.COLOR_LIGHT_GRAY, "current layer lightgray")
+    check(layer_bt.button_by_id["layer3_btn"][1].background == BLB.COLOR_LIGHT_GRAY, "current layer lightgray")
     check(layer_bt.button_by_id["layer1_btn"][1].background == BLB.COLOR_WHITE
-        and layer_bt.button_by_id["layer3_btn"][1].background == BLB.COLOR_WHITE, "other layer entries white")
+        and layer_bt.button_by_id["layer5_btn"][1].background == BLB.COLOR_WHITE, "other layer entries white")
     local func_bt = canvas:_categoryBt("func")
     check(func_bt.button_by_id["undo_btn"][1].background == BLB.COLOR_WHITE
         and func_bt.button_by_id["clear_btn"][1].background == BLB.COLOR_WHITE

@@ -72,9 +72,9 @@ local DrawingCanvas = InputContainer:extend{
     alpha_blend = "multiply",
     tip = "circle",      -- 笔触形状(仅画笔/直线):circle/square/triangle/triangle_inv/diamond/slash/backslash
     save_folder = "",    -- 保存子文件夹(相对 drawingboard/ 根目录,""=根目录)
-    -- 图层:3 层独立元素列表与撤销/重做栈;self.elements/undo/redo 指向当前层引用
-    -- v61r:默认层改为中层(2)——上层留给叠加批注、下层留给底稿,新内容默认落中层
-    active_layer = 2,
+    -- 图层:多层独立元素列表与撤销/重做栈;self.elements/undo/redo 指向当前层引用
+    -- 默认当前层 = 中层(序号小的层留给底稿、大的留给批注),新内容默认落中层
+    active_layer = const.LAYER_DEFAULT,
     font = nil,          -- 文字字体(fonts 目录字体文件名,init 时取默认)
     font_size = 24,      -- 文字字号(无极调节)
     _minimized = false,  -- 工具栏是否最小化
@@ -94,17 +94,19 @@ function DrawingCanvas:init()
     -- 随机灰度/粗细用 math.random;KOReader 的 frontend/random.lua 不保证被加载,
     -- 这里播种一次,保证每次打开画板随机序列不同
     math.randomseed(os.time())
-    -- 图层:3 层独立元素列表与撤销/重做栈;self.elements/undo/redo 是指向当前层的引用,
-    -- 切层时重绑,现有元素读写与撤销重做代码无需感知图层
-    self.layers = { {}, {}, {} }
-    self.layers_undo = { {}, {}, {} }
-    self.layers_redo = { {}, {}, {} }
-    self.active_layer = 2 -- v61r:默认中层(上层留批注、下层留底稿)
-    self.elements = self.layers[2]   -- 当前层元素(绘制顺序)
-    self.undo = self.layers_undo[2]  -- 撤销栈(操作记录:{kind="add",el} / {kind="del",els,idxs} / {kind="move",el,dx,dy} / {kind="transform",el,orig,final})
-    self.redo = self.layers_redo[2]  -- 重做栈(操作记录)
-    self.layer_visible = { true, true, true } -- 每层显示/隐藏(长按图层键切换;隐藏=不渲染、不导出)
-    self.layer_alpha = { 1.0, 1.0, 1.0 } -- 每层整体透明度(图层面板"当前层透明度";1=不透明,会话级)
+    -- 图层:每层独立元素列表与撤销/重做栈(层数 const.LAYER_COUNT);self.elements/undo/redo
+    -- 是指向当前层的引用,切层时重绑,现有元素读写与撤销重做代码无需感知图层
+    self.layers, self.layers_undo, self.layers_redo = {}, {}, {}
+    self.layer_visible, self.layer_alpha = {}, {}
+    for i = 1, const.LAYER_COUNT do
+        self.layers[i], self.layers_undo[i], self.layers_redo[i] = {}, {}, {}
+        self.layer_visible[i] = true -- 每层显示/隐藏(图层面板长按;隐藏=不渲染、不导出)
+        self.layer_alpha[i] = 1.0 -- 每层整体透明度(图层面板"当前层透明度";会话级)
+    end
+    self.active_layer = const.LAYER_DEFAULT
+    self.elements = self.layers[self.active_layer]   -- 当前层元素(绘制顺序)
+    self.undo = self.layers_undo[self.active_layer]  -- 撤销栈(操作记录:{kind="add",el} / {kind="del",els,idxs} / {kind="move",el,dx,dy} / {kind="transform",el,orig,final})
+    self.redo = self.layers_redo[self.active_layer]  -- 重做栈(操作记录)
     -- 显隐切换的乒乓缓存:_vis_cache = {mask=可见层掩码, bb=该状态的整幅画面}。
     -- 元素一有变动即作废;交替显隐(对比图层)时第 2 次起整幅交换缓冲,零重绘
     self._vis_cache = nil
@@ -151,6 +153,8 @@ function DrawingCanvas:init()
 
     -- 起笔死区调优:画板期间调低手势 PAN_THRESHOLD(起笔曲线优化),关闭时在 onCloseWidget 还原
     self:_applyGestureTuning()
+    -- 实时笔画波形调优:画板期间 waveform_partial 用 AUTO(真机对比最优),关闭时还原
+    self:_applyWaveformTuning()
 
     -- 手势注册(ImageViewer 同款模式):画布区域接收 tap/pan/pan_release
     local range = Geom:new{
@@ -216,10 +220,10 @@ function DrawingCanvas:_recreateCanvas()
     self._canvas_mask = self:_visibleMask()
 end
 
--- 从所有图层重放元素到画布(层序=绘制顺序:下层→中层→上层,上层盖下层;
+-- 从所有图层重放元素到画布(层序=绘制顺序:图层1 最底 → 图层N 最顶,序号大的盖序号小的;
 -- 同层按插入顺序;隐藏层跳过)
 function DrawingCanvas:_drawAllLayers()
-    for li = 1, 3 do
+    for li = 1, const.LAYER_COUNT do
         if self.layer_visible[li] then
             for _, el in ipairs(self.layers[li]) do
                 if el.kind == "text" then
@@ -276,10 +280,10 @@ function DrawingCanvas:_applyVisibilityToggle()
     UIManager:setDirty(self, "full")
 end
 
--- 可见层掩码(1=下,2=中,4=上)
+-- 可见层掩码(第 li 层对应 bit li-1;被 layers.lua 的模块版覆盖)
 function DrawingCanvas:_visibleMask()
     local mask = 0
-    for li = 1, 3 do
+    for li = 1, const.LAYER_COUNT do
         if self.layer_visible[li] then
             mask = mask + 2 ^ (li - 1)
         end
@@ -662,7 +666,7 @@ function DrawingCanvas:_redrawRegion(region)
     -- 零扰动、区域内与全量重放逐像素一致。
     local tmp = Blitbuffer.new(rw, rh, Blitbuffer.TYPE_BB8)
     tmp:paintRect(0, 0, rw, rh, Blitbuffer.COLOR_WHITE)
-    for li = 1, 3 do
+    for li = 1, const.LAYER_COUNT do
         if self.layer_visible[li] then
             for _, el in ipairs(self.layers[li]) do
                 local b = el._bbox or self:_elementBBox(el)

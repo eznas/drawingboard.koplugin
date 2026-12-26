@@ -58,7 +58,7 @@ function M:onTap(_, ges)
                     else
                         self._handle_mode = (self._handle_mode == "rotate") and "scale" or "rotate"
                     end
-                    UIManager:setDirty(self, "partial", self:_handleRegion(el))
+                    UIManager:setDirty(self, "[partial]", self:_handleRegion(el))
                 else
                     self:_setSelected(el)
                 end
@@ -219,11 +219,11 @@ function M:onPan(_, ges)
     return true
 end
 
--- v61r:抬笔自动刷新(全工具):收笔提交后自动补一次全画布 partial(局部快速波形,
--- 不闪屏);v61s 按用户要求由 full 改 partial——只驱动变化像素、无全刷黑闪,
--- 同时把绘制期间逐段 partial 堆积的残影整幅匀平;未提交墨迹的手势不触发
+-- v61r:抬笔自动刷新(全工具):收笔提交后自动补一次全画布刷新。
+-- 速度优先改造:各收笔路径已发带区域的 ui(GC16_FAST) 局刷出灰度/清晰结果,
+-- 这里不再发无区域的整屏刷(整屏 ui 在真机 1-2s,是拖慢的主因);残影由全刷键兜底
 function M:_penUpRefresh()
-    UIManager:setDirty(self, "partial")
+    -- 空操作:保留函数供各调用点调用,不产生整屏刷新
 end
 
 function M:onPanRelease(_, ges)
@@ -479,7 +479,8 @@ function M:onSwipe(_, ges)
             self:_pushUndo({ kind = "add", el = stroke })
             self:_clearRedo()
             self:_log("commit swipe stroke", tool)
-            UIManager:setDirty(self, "partial", self:_dirtyRegion(sx, sy, x, y, stroke.width + 2))
+            -- 快速直线墨迹:fast 黑快刷(随后的 _penUpRefresh partial 按真实灰度重画)
+            UIManager:setDirty(self, "[partial]", self:_dirtyRegion(sx, sy, x, y, stroke.width + 2))
             committed = true
         end
     elseif tool == "select" then
@@ -520,7 +521,7 @@ function M:onSwipe(_, ges)
                 self:_rebuildImageDisplay(el)
                 local region = self:_elementRegion(el)
                 self:_redrawRegion(region)
-                UIManager:setDirty(self, "partial", region)
+                UIManager:setDirty(self, "[partial]", region)
                 if (el.cx0 or 0) ~= (orig.cx0 or 0) or (el.cy0 or 0) ~= (orig.cy0 or 0) then
                     self:_pushUndo({ kind = "transform", el = el, orig = orig,
                         final = self:_cloneElement(el) })
@@ -637,6 +638,37 @@ function M:_restoreGestureTuning()
     if gd._drawingpad_orig_hold_interval ~= nil then
         gd.ges_hold_interval = gd._drawingpad_orig_hold_interval
         gd._drawingpad_orig_hold_interval = nil
+    end
+end
+
+-- 实时笔画波形调优:画板期间把 Screen.waveform_partial 临时改为 AUTO(257),
+-- 由 EPDC 按像素灰阶过渡自动选波形(黑白直变走快速波形、经灰阶走灰度波形)。
+-- 2026-12-26 PW3 真机对比(brushtest 插件):灰线 GL16/GL16_FAST/AUTO 无差别,
+-- 纯黑线 AUTO 明显最好;且 AUTO 不是 REAGL/GC16,KOReader 不会同步等上一次
+-- 刷新完成 = 不阻塞,也没有 GC16/GL16_FAST 的"先黑后灰刷两次"。
+-- 必须配合 "[partial]" 刷新:普通 "partial" 在 avoid_flashing_ui 下会被降级成
+-- "ui"(GC16,两阶段+阻塞),就是绘图板里"刷两次"的来源。关闭时还原;不改 KOReader 源码。
+function M:_applyWaveformTuning()
+    local ok, Screen = pcall(function() return require("device").screen end)
+    if not ok or not Screen then return end
+    if Screen._drawingpad_orig_waveform_partial ~= nil then return end -- 幂等
+    local okf, ffi = pcall(require, "ffi")
+    if not okf then return end
+    pcall(require, "ffi/mxcfb_kindle_h")
+    local auto = ffi.C.WAVEFORM_MODE_AUTO
+    if not auto then return end
+    if type(Screen.waveform_partial) == "number" then
+        Screen._drawingpad_orig_waveform_partial = Screen.waveform_partial
+        Screen.waveform_partial = auto
+    end
+end
+
+function M:_restoreWaveformTuning()
+    local ok, Screen = pcall(function() return require("device").screen end)
+    if not ok or not Screen then return end
+    if Screen._drawingpad_orig_waveform_partial ~= nil then
+        Screen.waveform_partial = Screen._drawingpad_orig_waveform_partial
+        Screen._drawingpad_orig_waveform_partial = nil
     end
 end
 

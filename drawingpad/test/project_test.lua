@@ -71,6 +71,7 @@ section("save/load roundtrip restores layers, attrs, pixels", function()
     -- 中层:半透明笔画
     canvas:_setTool("brush")
     canvas.alpha = 0.5
+    canvas:_switchLayer(2) -- 本节固定在 图层2/图层1 作画(默认层是图层3)
     stroke(canvas, 300)
     check(canvas.layers[2][1] ~= nil, "layer2 stroke committed")
     -- 下层:黑色笔画;上层留空并隐藏,层透明度调整
@@ -90,6 +91,7 @@ section("save/load roundtrip restores layers, attrs, pixels", function()
     local c2 = newCanvas()
     stroke(c2, 500) -- 干扰内容,应被清掉
     c2:_loadProject(PATH)
+    check(#c2.layers == 5 and #c2.layers[4] == 0 and #c2.layers[5] == 0, "5 layers, top two empty")
     check(#c2.layers[2] == 1 and c2.layers[2][1].kind == "freehand", "layer2 restored")
     check(#c2.layers[1] == 1 and c2.layers[1][1].kind == "freehand", "layer1 restored")
     check(#c2.layers[3] == 0, "layer3 empty")
@@ -122,6 +124,25 @@ section("corrupt file rejected", function()
     check(#canvas.elements == els_before, "elements untouched on corrupt file")
     check(canvas.layer_visible[2] == vis_before[2], "visibility untouched")
     canvas:onCloseWidget()
+    os.remove(PATH)
+end)
+
+-- 旧 3 层工程载入 5 层画布:多出的层留空,显隐/透明度缺值取默认
+section("legacy 3-layer project loads into 5 layers", function()
+    pcall(os.remove, PATH)
+    local f = assert(io.open(PATH, "w"))
+    f:write('return { version = 3, active_layer = 2, layer_visible = { true, false },\n'
+        .. '  layer_alpha = { 0.5 }, layers = { {}, {}, {} } }\n')
+    f:close()
+    local c = newCanvas()
+    c:_loadProject(PATH)
+    check(#c.layers == 5 and c.active_layer == 2 and c.elements == c.layers[2],
+        "5 layers, legacy active layer 2 restored")
+    check(c.layer_visible[2] == false and c.layer_visible[4] == true and c.layer_visible[5] == true,
+        "missing layers default to visible")
+    check(c.layer_alpha[1] == 0.5 and c.layer_alpha[2] == 1.0 and c.layer_alpha[5] == 1.0,
+        "missing alpha defaults to 1.0 (number, not true)")
+    c:onCloseWidget()
     os.remove(PATH)
 end)
 

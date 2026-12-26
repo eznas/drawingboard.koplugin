@@ -36,7 +36,7 @@ function M:_setSelected(el)
     if el then
         region = self:_mergeRegions(region, self:_elementRegion(el))
     end
-    UIManager:setDirty(self, "partial", region)
+    UIManager:setDirty(self, "[partial]", region)
 end
 
 -- 选中锚点完整刷新区域:bbox 外扩 手柄半宽+pad(约 12px),保证切换 缩放/旋转 样式时
@@ -73,7 +73,7 @@ function M:_applySelectDelta(dx, dy)
         self:_clearRedo()
         local region = self:_elementRegion(copy)
         self:_redrawRegion(region)
-        UIManager:setDirty(self, "partial", region)
+        UIManager:setDirty(self, "[partial]", region)
         self:_log("select copy", el.kind, dx, dy)
     else
         -- 移动:旧区域先记录,平移后重绘 旧∪新(旧区域底层墨迹恢复)
@@ -82,7 +82,7 @@ function M:_applySelectDelta(dx, dy)
         self:_cacheBBox(el)
         local region = self:_mergeRegions(old_region, self:_elementRegion(el))
         self:_redrawRegion(region)
-        UIManager:setDirty(self, "partial", region)
+        UIManager:setDirty(self, "[partial]", region)
         self:_pushUndo({ kind = "move", el = el, dx = dx, dy = dy })
         self:_clearRedo()
         self:_log("select move", el.kind, dx, dy)
@@ -100,13 +100,13 @@ function M:_finishSelectDrag(x, y)
     if not (drag and x) then
         -- 未成移动(松手在画布外等):擦除已显示的预览残留
         if prev_region then
-            UIManager:setDirty(self, "partial", prev_region)
+            UIManager:setDirty(self, "[partial]", prev_region)
         end
         return
     end
     self:_applySelectDelta(math.floor(x - drag.x0 + 0.5), math.floor(y - drag.y0 + 0.5))
     if prev_region then
-        UIManager:setDirty(self, "partial", prev_region)
+        UIManager:setDirty(self, "[partial]", prev_region)
     end
 end
 
@@ -207,7 +207,8 @@ function M:_maybeShowDragPreview()
     local el = self._selected
     self:_log("drag preview shown", el and el.kind,
         self._transform and (self._handle_mode == "rotate" and "rotate" or "scale") or "move")
-    UIManager:setDirty(self, "partial", self._drag_preview_region)
+    -- 实时拖拽预览:fast 黑快刷(收笔 _finishSelectDrag/_finishTransform 的 ui 重画修正)
+    UIManager:setDirty(self, "[partial]", self._drag_preview_region)
 end
 
 -- 预览已显示后:跟随手指更新预览元素,区域并入累积区,节流重绘。
@@ -273,7 +274,8 @@ function M:_flushDragPreviewRepaint()
     end
     local reg = self._drag_preview_region
     if reg then
-        UIManager:setDirty(self, "partial", reg)
+        -- 实时预览跟随:fast 黑快刷(收笔 ui 重画修正灰度)
+        UIManager:setDirty(self, "[partial]", reg)
     end
     -- v63c:不清空,改为收敛到"当前预览位置"——收笔(_finishSelectDrag/
     -- _finishTransform)靠它擦除屏幕上最后画的预览;窗口内没有中间位置累积
@@ -318,7 +320,7 @@ function M:_applySelectedGray(v, no_undo)
     local region = self:_elementRegion(el)
     self:_redrawRegion(region)
     -- 灰度突变用 ui 波形清 EPD 残影(partial 会留旧灰度,滑块逐 tick 时可见)
-    UIManager:setDirty(self, "ui", region)
+    UIManager:setDirty(self, "[partial]", region)
     if not no_undo then
         self:_pushUndo({ kind = "transform", el = el, orig = orig, final = self:_cloneElement(el) })
         self:_clearRedo()
@@ -343,7 +345,7 @@ function M:_applySelectedWidth(v, no_undo)
     local region = self:_mergeRegions(old_region, self:_elementRegion(el))
     self:_redrawRegion(region)
     -- 同灰度:粗细变化用 ui 波形清残影(partial 会留旧宽度轮廓)
-    UIManager:setDirty(self, "ui", region)
+    UIManager:setDirty(self, "[partial]", region)
     if not no_undo then
         self:_pushUndo({ kind = "transform", el = el, orig = orig, final = self:_cloneElement(el) })
         self:_clearRedo()
@@ -367,7 +369,7 @@ function M:_applySelectedAlpha(v, no_undo)
     local region = self:_elementRegion(el)
     self:_redrawRegion(region)
     -- 同灰度:透明度变化用 ui 波形清 EPD 残影(partial 会留旧灰度,滑块逐 tick 时可见)
-    UIManager:setDirty(self, "ui", region)
+    UIManager:setDirty(self, "[partial]", region)
     if not no_undo then
         self:_pushUndo({ kind = "transform", el = el, orig = orig, final = self:_cloneElement(el) })
         self:_clearRedo()
@@ -574,7 +576,7 @@ function M:_finishTransform(x, y)
     if not (tr and x) then
         -- 未成变形(松手在画布外等):擦除已显示的预览残留
         if prev_region then
-            UIManager:setDirty(self, "partial", prev_region)
+            UIManager:setDirty(self, "[partial]", prev_region)
         end
         return
     end
@@ -622,7 +624,7 @@ function M:_finishTransform(x, y)
     self:_redrawRegion(region)
     -- 旋转/缩放是灰色大区域内容突变,EPD partial 刷新会残留灰度条纹(横纹,拉伸更大更明显);
     -- 用 "ui" 波形刷新一次清除残影
-    UIManager:setDirty(self, "ui", region)
+    UIManager:setDirty(self, "[partial]", region)
     self:_log("transform", tr.handle)
 end
 

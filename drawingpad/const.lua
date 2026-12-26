@@ -124,18 +124,20 @@ local TOOL_NAMES = {
     fill = "Fill",
 }
 
--- 图层数:v57 起从硬编码 3 改为常量,便于以后扩展(命名槽位/锁定等)。
--- 改 LAYER_COUNT 后还需确认 layers.lua 的 `((n-1) % 3) + 1` 取模公式与 drawing_canvas
--- 的 layers={} 初始化数组长度(本常量未直接用到此处,但下游可读为单一真理源)。
-local LAYER_COUNT = 3
+-- 图层数(单一真理源):drawing_canvas.init 的层数组、各处层循环上界、工程载入都读它;
+-- 层名按序号生成(LAYER_NAMES),改这一个数即整体增减层数
+local LAYER_COUNT = 5
+-- 打开画板时的默认当前层(中层:序号小的层留给底稿、大的留给批注)
+local LAYER_DEFAULT = 3
 
 -- 插件版本与作者(关于弹窗;版本与 GitHub eznas/drawingboard.koplugin 保持一致或更高)
-local PLUGIN_VERSION = "v65d"
+-- v66:5 图层(图层1..5,默认图层3)+ 墨水屏刷新调优(画笔期波形 AUTO、[partial] 局刷、前沿触发节流)
+local PLUGIN_VERSION = "v66"
 local PLUGIN_AUTHOR = "eznas"
 
--- 图层命名:索引 1=下层(最先绘制,最底) 2=中层 3=上层(最后绘制,最顶);
--- 遮挡关系按命名:上层盖中层、中层盖下层
-local LAYER_NAMES = { [1] = "bottom", [2] = "middle", [3] = "top" }
+-- 图层命名:索引 n = "Layer n"(中文经 i18n 字典 → "图层n");1 最先绘制(最底)、
+-- LAYER_COUNT 最后绘制(最顶),序号大的层盖住序号小的层
+local LAYER_NAMES = { "Layer 1", "Layer 2", "Layer 3", "Layer 4", "Layer 5" }
 
 -- 笔触形状(仅画笔/直线):内部名 → 状态栏缩写
 local TIP_NAMES = {
@@ -231,6 +233,7 @@ return {
     UNDO_LIMIT = UNDO_LIMIT,
     MAX_STROKE_POINTS = MAX_STROKE_POINTS,
     LAYER_COUNT = LAYER_COUNT,
+    LAYER_DEFAULT = LAYER_DEFAULT,
     PLUGIN_VERSION = PLUGIN_VERSION,
     PLUGIN_AUTHOR = PLUGIN_AUTHOR,
     SETTING_KEYS = SETTING_KEYS,

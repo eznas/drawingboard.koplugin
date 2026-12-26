@@ -356,41 +356,7 @@ local TOGGLE_BUTTONS = {
       on_hold = function(s) s:_toggleAlphaRandom() end },
     { id = "tip_btn",   cat = "prop", label = "Tip",
       on_tap = function(s) s:_showTipMenu() end },
-    -- 图层类(v59f:每层单条目 —— ●当前层 + ☐/☑隐藏;单击=切层选中,长按=切隐藏)
-    { id = "layer3_btn", cat = "layer", close_on_tap = false,
-      text_fn = function(s)
-          local mark = (s.active_layer == 3 and "●" or "○")
-          local vis = (s.layer_visible[3] and "☐" or "☑")
-          return mark .. L.t("Top(", "上图层(") .. vis .. L.t("hide)", "隐藏)")
-      end,
-      active_fn = function(s) return s.active_layer == 3 end,
-      on_tap = function(s) s:_switchLayer(3) end,
-      on_hold = function(s) s:_toggleLayerVisibleOf(3) end },
-    { id = "layer2_btn", cat = "layer", close_on_tap = false,
-      text_fn = function(s)
-          local mark = (s.active_layer == 2 and "●" or "○")
-          local vis = (s.layer_visible[2] and "☐" or "☑")
-          return mark .. L.t("Mid(", "中图层(") .. vis .. L.t("hide)", "隐藏)")
-      end,
-      active_fn = function(s) return s.active_layer == 2 end,
-      on_tap = function(s) s:_switchLayer(2) end,
-      on_hold = function(s) s:_toggleLayerVisibleOf(2) end },
-    { id = "layer1_btn", cat = "layer", close_on_tap = false,
-      text_fn = function(s)
-          local mark = (s.active_layer == 1 and "●" or "○")
-          local vis = (s.layer_visible[1] and "☐" or "☑")
-          return mark .. L.t("Bottom(", "下图层(") .. vis .. L.t("hide)", "隐藏)")
-      end,
-      active_fn = function(s) return s.active_layer == 1 end,
-      on_tap = function(s) s:_switchLayer(1) end,
-      on_hold = function(s) s:_toggleLayerVisibleOf(1) end },
-    { id = "layer_alpha_btn", cat = "layer", close_on_tap = true,
-      -- v62:当前层整体透明度(草稿层整体调淡);文本带当前值
-      text_fn = function(s)
-          local v = (s.layer_alpha and s.layer_alpha[s.active_layer]) or 1
-          return L.t("Layer opacity ", "当前层透明度 ") .. math.floor(v * 100 + 0.5) .. "%"
-      end,
-      on_tap = function(s) s:_pickLayerAlpha() end },
+    -- (图层类条目按 const.LAYER_COUNT 循环生成,见本表之后的追加段)
     -- 功能类(点选后面板保持打开,撤销/重做/清空可连点;退出/关于 v59d 并入)
     { id = "undo_btn",  cat = "func", label = "Undo",
       on_tap = function(s) s:_undo() end },
@@ -415,13 +381,34 @@ local TOGGLE_BUTTONS = {
       on_tap = function(s)
           -- 先关功能面板再弹关于,避免面板还开着盖在底下(弹窗/面板互斥)
           if s._category_popup then
-              UIManager:close(s._category_popup, "full")
+              UIManager:close(s._category_popup, "[partial]")
           end
           s:_showAbout()
       end },
     { id = "exit_btn",  cat = "func", label = "Exit",
       on_tap = function(s) s:_onClose() end },
 }
+-- 图层类(v59f:每层单条目 —— ●当前层 + ☐/☑隐藏;单击=切层选中,长按=切隐藏)。
+-- 条目按 const.LAYER_COUNT 循环生成并追加在表尾(面板只按 cat 筛选条目,先后不影响其他分类);
+-- 面板自上而下 = 绘制序自顶到底:图层N 在最上、图层1 最底
+for n = const.LAYER_COUNT, 1, -1 do
+    TOGGLE_BUTTONS[#TOGGLE_BUTTONS + 1] = { id = "layer" .. n .. "_btn", cat = "layer", close_on_tap = false,
+      text_fn = function(s)
+          local mark = (s.active_layer == n and "●" or "○")
+          local vis = (s.layer_visible[n] and "☐" or "☑")
+          return mark .. L.x(const.LAYER_NAMES[n]) .. "(" .. vis .. L.t("hide)", "隐藏)")
+      end,
+      active_fn = function(s) return s.active_layer == n end,
+      on_tap = function(s) s:_switchLayer(n) end,
+      on_hold = function(s) s:_toggleLayerVisibleOf(n) end }
+end
+TOGGLE_BUTTONS[#TOGGLE_BUTTONS + 1] = { id = "layer_alpha_btn", cat = "layer", close_on_tap = true,
+    -- v62:当前层整体透明度(草稿层整体调淡);文本带当前值
+    text_fn = function(s)
+        local v = (s.layer_alpha and s.layer_alpha[s.active_layer]) or 1
+        return L.t("Layer opacity ", "当前层透明度 ") .. math.floor(v * 100 + 0.5) .. "%"
+    end,
+    on_tap = function(s) s:_pickLayerAlpha() end }
 M._toggle_buttons = TOGGLE_BUTTONS
 
 -- 生成单个面板条目定义:id/文字/单击(不含关面板逻辑,由 _showCategoryMenu 统一包装)。
@@ -446,7 +433,13 @@ function M:_toggleDef(t)
             -- 面板保持打开,勾选文字变了必须显式刷 EPD:
             -- Button:setText 只改内存 widget,真机墨水屏不刷新看起来"无反应"
             if self._panel_bt then
-                UIManager:setDirty(self._panel_bt, "partial")
+                -- 只刷面板区域(无区域 partial = 整屏刷新=慢);ui 保清晰
+                local r = self._panel_bt.dimen or self._panel_bt[1] and self._panel_bt[1].dimen
+                if r then
+                    UIManager:setDirty(self._panel_bt, "ui", r)
+                else
+                    UIManager:setDirty(self._panel_bt, "ui")
+                end
             end
         end
     end
@@ -463,7 +456,7 @@ function M:_categoryBt(cat)
         end
     end
     local rows = {}
-    -- v59h:图层分类每行1个(3 按钮垂直对齐一列,宽度统一);其余分类每行2个紧凑排布
+    -- v59h:图层分类每行1个(各层条目 + 透明度垂直对齐一列,宽度统一);其余分类每行2个紧凑排布
     local step = (cat == "layer") and 1 or 2
     for i = 1, #defs, step do
         if step == 1 then
@@ -514,7 +507,7 @@ function M:_showCategoryMenu(cat)
                     self._anchor_x = self:_anchorX(b) or self._anchor_x
                     orig()
                     if close and popup then
-                        UIManager:close(popup, "full")
+                        UIManager:close(popup, "[partial]")
                     end
                 end
             end
@@ -523,7 +516,7 @@ function M:_showCategoryMenu(cat)
     self._panel_bt = bt
     -- 面板互斥:换分类时先关旧面板(其 onCloseWidget 会清 _open_cat)
     if self._category_popup then
-        UIManager:close(self._category_popup, "full")
+        UIManager:close(self._category_popup, "[partial]")
         self._category_popup = nil
     end
     self._open_cat = cat
@@ -669,7 +662,15 @@ end
 
 function M:_updateStatus()
     self._status = self:_statusText()
-    UIManager:setDirty(self, "partial")
+    -- 状态栏文字刷新:ui(无区域整屏 partial 会走 partial→full 升级闪刷);
+    -- 区域给底部状态栏条,避免整屏刷新
+    if self._minimized or not self.status_h or not self.canvas_h then
+        UIManager:setDirty(self, "ui")
+    else
+        UIManager:setDirty(self, "ui", Geom:new{
+            x = 0, y = self.canvas_h - self.status_h, w = self.canvas_w, h = self.status_h,
+        })
+    end
 end
 
 -- ============================ 居中按钮弹窗 ============================
@@ -753,7 +754,7 @@ function M._showTipMenu_core(self)
     end
     local popup
     local function closePopup()
-        if popup then UIManager:close(popup, "full") end
+        if popup then UIManager:close(popup, "[partial]") end
     end
     local rows = {}
     for _, t in ipairs(const.TIPS) do
@@ -873,7 +874,7 @@ function M:_showTextDialog(x, y, el)
             and dlg.button_table.button_by_id["font_btn"]
         if btn and btn.setText then
             btn:setText(fontLabel(), btn.width)
-            UIManager:setDirty(dlg, "partial")
+            UIManager:setDirty(dlg, "ui", dlg.dimen)
         end
     end
     local function updateSizeLabel()
@@ -881,7 +882,7 @@ function M:_showTextDialog(x, y, el)
             and dlg.button_table.button_by_id["size_btn"]
         if btn and btn.setText then
             btn:setText(L.t("Size: ", "字号: ") .. self.font_size, btn.width)
-            UIManager:setDirty(dlg, "partial")
+            UIManager:setDirty(dlg, "ui", dlg.dimen)
         end
     end
     dlg = InputDialog:new{
@@ -975,7 +976,7 @@ function M:_updateTextElement(el, text)
     end
     local region = self:_mergeRegions(old_region, self:_elementRegion(el))
     self:_redrawRegion(region)
-    UIManager:setDirty(self, "ui", region)
+    UIManager:setDirty(self, "[partial]", region)
     self:_pushUndo({ kind = "transform", el = el, orig = orig, final = final })
     self:_clearRedo()
     self:_log("update text", string.format("%q", text), "font", self.font, self.font_size)
@@ -997,7 +998,7 @@ function M:_applySelectedTextStyle()
     self:_cacheBBox(el)
     local region = self:_mergeRegions(old_region, self:_elementRegion(el))
     self:_redrawRegion(region)
-    UIManager:setDirty(self, "ui", region)
+    UIManager:setDirty(self, "[partial]", region)
     self:_log("text style live ->", self.font, self.font_size)
 end
 
@@ -1044,7 +1045,8 @@ function M:_commitText(x, y, text)
     -- 上方有可见图层时重放提交区域:直接画进 canvas_bb 的文字不能压住高层墨迹
     local region = self:_elementRegion(el)
     self:_commitRegionReplay(region)
-    UIManager:setDirty(self, "partial", region)
+    -- 文字提交:ui 保灰度清晰且不参与 partial→full 升级闪刷
+    UIManager:setDirty(self, "[partial]", region)
 end
 
 function M:_drawTextTo(bb, el, layer_idx)
@@ -1192,7 +1194,7 @@ function M:_showSettingDialog(o)
             if popup[1] and popup[1].dimen then
                 UIManager:setDirty(popup, "ui", popup[1].dimen)
             else
-                UIManager:setDirty(popup, "partial")
+                UIManager:setDirty(popup, "ui")
             end
         end
     end
@@ -1755,7 +1757,7 @@ function M:_showAbout()
                     components.showToast(self.menu_lang == "en" and L.t("Menu language: English", "菜单语言已切换为英文,重开菜单生效")
                         or L.t("Menu language: Chinese", "菜单语言已切换为中文,重开菜单生效"), 2)
                     if self._about_popup then
-                        UIManager:close(self._about_popup, "full")
+                        UIManager:close(self._about_popup, "[partial]")
                         self._about_popup = nil
                     end
                 end } },

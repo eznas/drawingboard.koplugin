@@ -102,10 +102,12 @@ local M = {
         ["D"] = "菱",
         ["/"] = "斜",
         ["\\"] = "反",
-        -- 状态栏图层(const.LAYER_NAMES)
-        ["bottom"] = "下层",
-        ["middle"] = "中层",
-        ["top"] = "上层",
+        -- 图层名(const.LAYER_NAMES)
+        ["Layer 1"] = "图层1",
+        ["Layer 2"] = "图层2",
+        ["Layer 3"] = "图层3",
+        ["Layer 4"] = "图层4",
+        ["Layer 5"] = "图层5",
         -- Toast/确认
         ["Clear this layer? Cannot be undone."] = "确定清空当前图层?此操作不可撤销。",
         ["Canvas is empty, nothing to save."] = "画板是空的,没有内容可保存。",

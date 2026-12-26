@@ -312,7 +312,7 @@ function M:_importImageFile(path)
     self:_clearRedo()
     local region = self:_elementRegion(el)
     self:_redrawRegion(region)
-    UIManager:setDirty(self, "partial", region)
+    UIManager:setDirty(self, "[partial]", region)
     -- 导入即选中(切选择工具):边界+四角锚点立即可操作(拖角=缩放,点图切裁剪)
     self:_setTool("select")
     self:_setSelected(el)
@@ -523,7 +523,8 @@ function M:_updateImageCropPan(x, y)
     self:_rebuildImageDisplay(el)
     local region = self:_elementRegion(el)
     self:_redrawRegion(region)
-    UIManager:setDirty(self, "partial", region)
+    -- 实时裁剪拖动平移:fast 黑快刷(收笔 ui 重画修正灰度/残影)
+    UIManager:setDirty(self, "[partial]", region)
 end
 
 -- 裁剪拖动预览四角(v64l):与提交同一 base 数学,返回新窗口 R(rot) 后的
@@ -1159,7 +1160,7 @@ function M:_pinchScaleImage(ges)
         self:_pushUndo({ kind = "transform", el = el, orig = orig, final = self:_cloneElement(el) })
         self:_clearRedo()
         self:_redrawRegion(region)
-        UIManager:setDirty(self, "ui", region)
+        UIManager:setDirty(self, "[partial]", region)
         self:_log("pinch scale image", string.format("%.2f", ratio))
         return
     end
@@ -1209,7 +1210,7 @@ function M:_pinchScaleImage(ges)
     self:_clearRedo()
     self:_redrawRegion(region)
     -- 尺寸突变用 ui 波形清残影(与角缩放提交同策略)
-    UIManager:setDirty(self, "ui", region)
+    UIManager:setDirty(self, "[partial]", region)
     self:_log("pinch scale image", string.format("%.2f", ratio))
 end
 
@@ -1270,7 +1271,8 @@ function M:_flushImageFramePreview()
     end
     self._drag_preview_region = region
     if region then
-        UIManager:setDirty(self, "partial", region)
+        -- 实时图片拖拽预览:fast 黑快刷(收笔 ui 重画修正)
+        UIManager:setDirty(self, "[partial]", region)
     end
 end
 

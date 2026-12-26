@@ -65,15 +65,16 @@ do
     local c = newCanvas()
     c._panel_bt = c:_categoryBt("layer")
     local bt = c._panel_bt
-    check(bt.button_by_id["layer2_btn"][1].background == BLB.COLOR_LIGHT_GRAY
-        and bt.button_by_id["layer3_btn"][1].background == BLB.COLOR_WHITE,
-        "layer panel: default middle layer active gray at open")
-    c:_switchLayer(3)
+    check(bt.button_by_id["layer3_btn"][1].background == BLB.COLOR_LIGHT_GRAY
+        and bt.button_by_id["layer5_btn"][1].background == BLB.COLOR_WHITE,
+        "layer panel: default layer 3 active gray at open")
+    c:_switchLayer(5)
     check(bt.button_by_id["layer1_btn"][1].background == BLB.COLOR_WHITE
-        and bt.button_by_id["layer3_btn"][1].background == BLB.COLOR_LIGHT_GRAY,
+        and bt.button_by_id["layer3_btn"][1].background == BLB.COLOR_WHITE
+        and bt.button_by_id["layer5_btn"][1].background == BLB.COLOR_LIGHT_GRAY,
         "layer panel: highlight follows layer switch live")
     -- 文字角标(●/○)也同步
-    check(bt.button_by_id["layer3_btn"].text == "●上图层(☐隐藏)",
+    check(bt.button_by_id["layer5_btn"].text == "●图层5(☐隐藏)",
         "layer panel: text mark syncs too")
 end
 

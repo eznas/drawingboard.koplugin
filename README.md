@@ -4,7 +4,7 @@
 
 A drawing pad for KOReader — sketch and take notes on your e-reader.
 
-Drawingboard adds a fullscreen canvas to KOReader on Kindle and other e-ink devices: 7 brush types (pen / pencil / marker and more), geometric shapes (lines, rectangles, ellipses, solid fills — rotatable), text, object-based erasing, and selection with move / copy / scale / rotate (anchor handles), across 3 layers with visibility toggles and full undo/redo. Artwork can be exported as PNG; projects can be saved and reopened (`.drawing`).
+Drawingboard adds a fullscreen canvas to KOReader on Kindle and other e-ink devices: 7 brush types (pen / pencil / marker and more), geometric shapes (lines, rectangles, ellipses, solid fills — rotatable), text, object-based erasing, and selection with move / copy / scale / rotate (anchor handles), across 5 layers with visibility toggles and full undo/redo. Artwork can be exported as PNG; projects can be saved and reopened (`.drawing`).
 
 It also doubles as an **e-ink wallpaper generator**: sketch a pattern or illustration, export it as PNG, and set it as your device's sleep screen — no computer needed, fully offline.
 
@@ -33,7 +33,7 @@ A grayscale portrait drawn with the drawing board:
 - **Shapes**: lines / rectangles / ellipses / solid fills, rotatable (solid shapes recompute their vertices, no self-overlap)
 - **Text**: insert anywhere; scales with its object
 - **Selection & transforms**: move / copy / scale / rotate selected objects with anchor control
-- **Layers**: 3 layers with per-layer visibility and occlusion
+- **Layers**: 5 layers (opens on Layer 3) with per-layer visibility, opacity and occlusion
 - **Undo/redo**, clear canvas, export PNG, save/open `.drawing` projects
 - **Wallpaper-ready**: exports are plain PNG — use your own artwork as the device's sleep screen / wallpaper
 - **E-ink refresh optimization**: partial refreshes, region merging / limiting / throttling; after a playback finish, control is handed back to the canvas for further editing

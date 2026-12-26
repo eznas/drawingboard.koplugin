@@ -104,7 +104,7 @@ function M.newModal(opts)
             },
         }
         popup.onTapSelect = function()
-            UIManager:close(popup, "full")
+            UIManager:close(popup, "[partial]")
             return true
         end
     end
@@ -191,7 +191,7 @@ function M.showCenteredDialog(opts)
     -- 显式传刷新类型+区域:本树 UIManager._refresh 对 nil 模式直接丢弃(避免无谓全屏刷),
     -- 不传的话弹窗只进 framebuffer、硬件永不刷新 → "弹窗看不见,拖动后才出现"。
     -- "ui" = 非闪烁刷新;区域用 modal 全屏 dimen(与关闭时画布全屏重绘一致)。
-    UIManager:show(popup, "ui", refresh_region or popup.dimen)
+    UIManager:show(popup, "[partial]", refresh_region or popup.dimen)
     return popup, mc
 end
 

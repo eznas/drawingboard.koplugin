@@ -435,9 +435,11 @@ do
         canvas:onPanRelease(nil, { pos = { x = 330, y = 320 } })
         check(circle_el.cx == cx0 + 30 and circle_el.cy == cy0 + 20,
             "circle should move by (30,20), got " .. circle_el.cx .. "," .. circle_el.cy)
-        -- bbox 缓存跟随平移
+        -- bbox 缓存跟随平移(包围盒含线宽外扩:左缘不进入圆内、右缘盖住圆)
         local b = circle_el._bbox
-        check(b and b.x0 == circle_el.cx - circle_el.rx, "bbox should follow move")
+        check(b and b.x0 <= circle_el.cx - circle_el.rx and b.x1 >= circle_el.cx + circle_el.rx
+            and b.y0 <= circle_el.cy - circle_el.ry and b.y1 >= circle_el.cy + circle_el.ry,
+            "bbox should follow move")
         -- 撤销恢复 / 重做再移
         canvas:_undo()
         check(circle_el.cx == cx0 and circle_el.cy == cy0, "undo should restore position")
@@ -551,37 +553,40 @@ do
     end
 end
 
--- ============ 6. 图层(3 层独立) ============
+-- ============ 6. 图层(5 层独立,默认图层3) ============
 do
     local ok, err = pcall(function()
         local UIManager = require("ui/uimanager")
         local canvas = newCanvas()
-        check(#canvas.layers == 3 and canvas.active_layer == 2, "3 layers, active 2 (default middle)")
-        -- 默认中层画一笔
+        check(#canvas.layers == 5 and canvas.active_layer == 3, "5 layers, active 3 (default middle)")
+        check(#canvas.layers_undo == 5 and #canvas.layers_redo == 5
+            and #canvas.layer_visible == 5 and #canvas.layer_alpha == 5, "per-layer arrays sized to 5")
+        -- 默认图层3画一笔
         canvas:_setTool("brush")
         canvas:onPan(nil, { pos = { x = 100, y = 300 }, start_pos = { x = 100, y = 300 } })
         canvas:onPan(nil, { pos = { x = 200, y = 300 }, start_pos = { x = 100, y = 300 } })
         canvas:onPanRelease(nil, { pos = { x = 200, y = 300 } })
-        check(#canvas.layers[2] == 1 and #canvas.layers[1] == 0 and #canvas.layers[3] == 0,
-            "stroke should be on default middle layer")
-        -- 切层3画一笔,层2不受影响
-        canvas:_switchLayer(3)
-        check(canvas.active_layer == 3, "switchLayer should go to 3")
+        check(#canvas.layers[3] == 1 and #canvas.layers[1] == 0 and #canvas.layers[2] == 0
+            and #canvas.layers[4] == 0 and #canvas.layers[5] == 0,
+            "stroke should be on default layer 3")
+        -- 切到图层5画一笔,图层3不受影响
+        canvas:_switchLayer(5)
+        check(canvas.active_layer == 5, "switchLayer should go to 5")
         canvas:onPan(nil, { pos = { x = 300, y = 300 }, start_pos = { x = 300, y = 300 } })
         canvas:onPan(nil, { pos = { x = 400, y = 300 }, start_pos = { x = 300, y = 300 } })
         canvas:onPanRelease(nil, { pos = { x = 400, y = 300 } })
-        check(#canvas.layers[2] == 1 and #canvas.layers[3] == 1, "layer3 stroke, layer2 intact")
-        -- 撤销只作用于当前层(层3)
+        check(#canvas.layers[3] == 1 and #canvas.layers[5] == 1, "layer5 stroke, layer3 intact")
+        -- 撤销只作用于当前层(图层5)
         canvas:_undo()
-        check(#canvas.layers[3] == 0 and #canvas.layers[2] == 1, "undo should only affect layer3")
-        -- 重做在层3
+        check(#canvas.layers[5] == 0 and #canvas.layers[3] == 1, "undo should only affect layer5")
+        -- 重做在图层5
         canvas:_redo()
-        check(#canvas.layers[3] == 1, "redo on layer3")
+        check(#canvas.layers[5] == 1, "redo on layer5")
         -- 切层清选中/进行中状态
         canvas:_setTool("select")
-        canvas:onTap(nil, { pos = { x = 350, y = 300 } }) -- 选中层3的笔画
-        check(canvas._selected ~= nil, "should select layer3 stroke")
-        canvas:_switchLayer(1) -- 到层1
+        canvas:onTap(nil, { pos = { x = 350, y = 300 } }) -- 选中图层5的笔画
+        check(canvas._selected ~= nil, "should select layer5 stroke")
+        canvas:_switchLayer(1) -- 到图层1
         check(canvas._selected == nil, "layer switch should clear selection")
         -- 清空只清当前层(层1)
         canvas:_setTool("brush")
@@ -596,19 +601,19 @@ do
         UIManager.show = orig_show
         check(confirm ~= nil and confirm.ok_callback ~= nil, "clearAll should show confirm")
         confirm.ok_callback()
-        check(#canvas.layers[1] == 0 and #canvas.layers[2] == 1 and #canvas.layers[3] == 1,
+        check(#canvas.layers[1] == 0 and #canvas.layers[3] == 1 and #canvas.layers[5] == 1,
             "clear should only clear active layer (1)")
-        -- 状态栏显示层名(上层/中层/下层);v59b 层显隐条目文字动态跟随
-        check(canvas:_statusText():find("下层") ~= nil, "status should show layer name")
+        -- 状态栏显示层名(图层N);v59b 层显隐条目文字动态跟随
+        check(canvas:_statusText():find("图层1") ~= nil, "status should show layer name")
         -- v59f:图层面板 = 每层单条目(●当前层 + □/☑隐藏;单击切层,长按切隐藏)
-        canvas:_switchLayer(3)
-        local sbtn = canvas:_categoryBt("layer").button_by_id["layer3_btn"]
-        check(sbtn ~= nil and sbtn.text == "●上图层(☐隐藏)",
-            "layer3_btn should be ●上图层(☐隐藏), got " .. tostring(sbtn and sbtn.text))
+        canvas:_switchLayer(5)
+        local sbtn = canvas:_categoryBt("layer").button_by_id["layer5_btn"]
+        check(sbtn ~= nil and sbtn.text == "●图层5(☐隐藏)",
+            "layer5_btn should be ●图层5(☐隐藏), got " .. tostring(sbtn and sbtn.text))
         check(sbtn.hold_callback ~= nil, "layer entry should have hold_callback (toggle hide)")
         sbtn.hold_callback() -- 长按隐藏
-        sbtn = canvas:_categoryBt("layer").button_by_id["layer3_btn"]
-        check(canvas.layer_visible[3] == false and sbtn.text == "●上图层(☑隐藏)",
+        sbtn = canvas:_categoryBt("layer").button_by_id["layer5_btn"]
+        check(canvas.layer_visible[5] == false and sbtn.text == "●图层5(☑隐藏)",
             "after hold: hidden box checked, got " .. tostring(sbtn and sbtn.text))
         print("layers: per-layer elements/undo, switch clears selection, clear current layer OK")
     end)
@@ -677,25 +682,25 @@ do
     local ok, err = pcall(function()
         local UIManager = require("ui/uimanager")
         local canvas = newCanvas()
-        -- 默认层(中层)画一笔
+        -- 默认层(图层3)画一笔
         canvas:_setTool("brush")
         canvas:onPan(nil, { pos = { x = 100, y = 300 }, start_pos = { x = 100, y = 300 } })
         canvas:onPan(nil, { pos = { x = 200, y = 300 }, start_pos = { x = 100, y = 300 } })
         canvas:onPanRelease(nil, { pos = { x = 200, y = 300 } })
         -- 注意:显隐切换走乒乓缓冲交换,canvas_bb 引用会变,必须动态读取
         local function a(x, y) return canvas.canvas_bb:getPixel(x, y) and canvas.canvas_bb:getPixel(x, y).a end
-        check(a(150, 300) == 0, "middle layer ink visible, got " .. tostring(a(150, 300)))
+        check(a(150, 300) == 0, "layer3 ink visible, got " .. tostring(a(150, 300)))
         -- 长按:隐藏当前层 → 全画布重绘后墨迹消失
         canvas:_toggleLayerVisible()
-        check(canvas.layer_visible[2] == false, "toggle should hide middle layer")
+        check(canvas.layer_visible[3] == false, "toggle should hide layer3")
         canvas:_renderAll()
         check(a(150, 300) == 255, "hidden layer ink should disappear, got " .. tostring(a(150, 300)))
         -- 状态栏带(隐)
         local st = canvas:_statusText()
-        check(st:find("中层") ~= nil and st:find("隐") ~= nil, "status should mark hidden: " .. st)
+        check(st:find("图层3") ~= nil and st:find("隐") ~= nil, "status should mark hidden: " .. st)
         -- 再长按显示恢复
         canvas:_toggleLayerVisible()
-        check(canvas.layer_visible[2] == true, "toggle should show middle layer again")
+        check(canvas.layer_visible[3] == true, "toggle should show layer3 again")
         canvas:_renderAll()
         check(a(150, 300) == 0, "shown layer ink should return")
         -- 隐藏层不进保存裁剪(所见即所得)
@@ -707,19 +712,25 @@ do
         check(bbox ~= nil, "visible layer content should be exported")
         -- v59f:图层面板 = 一级"图层"分类,每层单条目(●当前层 + □/☑隐藏;单击切层,长按切隐藏)
         local lbt = canvas:_categoryBt("layer")
-        check(lbt.button_by_id["layer3_btn"] ~= nil and lbt.button_by_id["layer2_btn"] ~= nil,
-            "layer panel should have one entry per layer")
-        canvas:_switchLayer(3)
-        lbt = canvas:_categoryBt("layer")
-        check(lbt.button_by_id["layer3_btn"].text == "●上图层(☐隐藏)",
+        check(lbt.button_by_id["layer5_btn"] ~= nil and lbt.button_by_id["layer1_btn"] ~= nil
+            and lbt.button_by_id["layer_alpha_btn"] ~= nil, "layer panel should have one entry per layer")
+        -- 面板自上而下 = 图层5…图层1,最后 当前层透明度
+        local order = {}
+        for _, row in ipairs(lbt.buttons) do
+            for _, d in ipairs(row) do order[#order + 1] = d.id end
+        end
+        check(table.concat(order, ",") == "layer5_btn,layer4_btn,layer3_btn,layer2_btn,layer1_btn,layer_alpha_btn",
+            "layer panel order, got " .. table.concat(order, ","))
+        check(canvas.active_layer == 3, "still on default layer 3")
+        check(lbt.button_by_id["layer3_btn"].text == "●图层3(☐隐藏)",
             "current layer shows ●, got " .. lbt.button_by_id["layer3_btn"].text)
-        check(lbt.button_by_id["layer1_btn"].text == "○下图层(☐隐藏)",
+        check(lbt.button_by_id["layer1_btn"].text == "○图层1(☐隐藏)",
             "other layer shows ○")
-        -- 长按切隐藏(非当前层,中层)
+        -- 长按切隐藏(非当前层,图层2)
         lbt.button_by_id["layer2_btn"].hold_callback()
         check(canvas.layer_visible[2] == false, "hold hides layer2")
         lbt = canvas:_categoryBt("layer")
-        check(lbt.button_by_id["layer2_btn"].text == "○中图层(☑隐藏)",
+        check(lbt.button_by_id["layer2_btn"].text == "○图层2(☑隐藏)",
             "hidden layer shows checked box")
         lbt.button_by_id["layer2_btn"].hold_callback()
         check(canvas.layer_visible[2] == true, "hold shows layer2 again")
@@ -799,7 +810,8 @@ do
                 for i = 1, math.min(#w, 20) do walk(w[i], depth + 1) end
             end
             walk(captured, 0)
-            check(#btns >= 8, "tip menu should have 7 tip buttons + cancel, got " .. #btns)
+            -- 弹窗点空白即关(无独立取消按钮):7 个笔触按钮
+            check(#btns >= 7, "tip menu should have 7 tip buttons, got " .. #btns)
             check(#previews >= 7, "tip menu should show 7 shape previews, got " .. #previews)
             -- 触发第一个笔触按钮 callback,确认 canvas.tip 被设置
             pcall(function() btns[1].callback() end)
@@ -846,7 +858,7 @@ do
         check(canvas2._stroke == nil and #canvas2.elements == 1, "two-finger should finish stroke")
         -- v59d:text_fn 动态条目(图层显隐勾选)切换后 setText 传当前宽度,按钮几何恒定
         canvas2._panel_bt = canvas2:_categoryBt("layer")
-        local vbtn = canvas2._panel_bt.button_by_id["layer1_btn"] -- 默认当前层 = 下层(合并条目)
+        local vbtn = canvas2._panel_bt.button_by_id["layer1_btn"] -- 非当前层(默认层是图层3):长按=切隐藏
         local w0 = vbtn.width
         vbtn.hold_callback() -- 长按隐藏
         vbtn = canvas2:_categoryBt("layer").button_by_id["layer1_btn"]

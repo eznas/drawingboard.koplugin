@@ -45,6 +45,48 @@ function M:_dirtyRegion(x0, y0, x1, y1, margin)
     return Geom:new{ x = rx0, y = ry0, w = rx1 - rx0, h = ry1 - ry0 }
 end
 
+-- 段刷新区域:同 _dirtyRegion,但当有共享起点(sx,sy = 本批第一段起点 = 上一批终点)时:
+--  - 起点侧不外扩(起点附近已由上一次刷新覆盖);
+--  - 终点侧只外扩笔半径(端点圆帽),不外扩到 margin——否则会把未来落墨的区域先刷白,
+--    下一段画进来还得再刷一次(=同一条轨迹刷新两次)。
+-- 只在段有延伸的轴上裁剪(水平段不裁 y,保留线宽)。
+function M:_segRegion(x0, y0, x1, y1, margin, sx, sy, ex, ey)
+    margin = margin or 2
+    local minx, maxx = math.min(x0, x1), math.max(x0, x1)
+    local miny, maxy = math.min(y0, y1), math.max(y0, y1)
+    local rx0 = math.floor(minx) - margin
+    local ry0 = math.floor(miny) - margin
+    local rx1 = math.ceil(maxx) + margin
+    local ry1 = math.ceil(maxy) + margin
+    if sx and sy then
+        local r = math.ceil((margin - 2) / 2) + 1 -- margin = width+2 → r = ceil(width/2)+1(圆帽)
+        if maxx > minx then
+            if sx <= minx then rx0 = math.max(rx0, math.floor(sx)) end
+            if sx >= maxx then rx1 = math.min(rx1, math.ceil(sx)) end
+            if ex then
+                if ex >= maxx then rx1 = math.min(rx1, math.ceil(ex) + r)
+                elseif ex <= minx then rx0 = math.max(rx0, math.floor(ex) - r) end
+            end
+        end
+        if maxy > miny then
+            if sy <= miny then ry0 = math.max(ry0, math.floor(sy)) end
+            if sy >= maxy then ry1 = math.min(ry1, math.ceil(sy)) end
+            if ey then
+                if ey >= maxy then ry1 = math.min(ry1, math.ceil(ey) + r)
+                elseif ey <= miny then ry0 = math.max(ry0, math.floor(ey) - r) end
+            end
+        end
+    end
+    rx0 = math.max(0, rx0)
+    ry0 = math.max(0, ry0)
+    rx1 = math.min(self.canvas_w, rx1)
+    ry1 = math.min(self.canvas_h, ry1)
+    if rx1 <= rx0 or ry1 <= ry0 then
+        return nil
+    end
+    return Geom:new{ x = rx0, y = ry0, w = rx1 - rx0, h = ry1 - ry0 }
+end
+
 -- 元素包围盒(画布坐标);返回 {x0,y0,x1,y1} 或 nil
 -- 文字渲染尺寸(含 sx/sy 拉伸):返回 {w, yt, yb, baseline} 或 nil(face 缺失)。
 -- 包围盒/选取框/墨迹距离/绘制共用,保证各处一致的"拉伸后"尺寸。
@@ -203,9 +245,9 @@ function M:_contentBBox()
         if x1 > maxx then maxx = x1 end
         if y1 > maxy then maxy = y1 end
     end
-    for li = 1, 3 do
+    for li, els in ipairs(self.layers) do
         if self.layer_visible[li] then
-            for _, el in ipairs(self.layers[li]) do
+            for _, el in ipairs(els) do
                 local b = el._bbox or self:_elementBBox(el)
                 if b then
                     add(b.x0, b.y0, b.x1, b.y1)

@@ -1,5 +1,5 @@
 --[[--
-drawingpad.layers — 图层(3 层,每层独立)方法(DrawingCanvas 混合模块)。
+drawingpad.layers — 图层(每层独立;层数见 const.LAYER_COUNT,默认层 const.LAYER_DEFAULT)方法(DrawingCanvas 混合模块)。
 
 v62d:模块侧显隐乒乓缓存(不改核心文件——真机核心是回滚版,不能动)。
 本模块定义 _applyVisibilityToggle/_visibleMask/_invalidateVisCache(真机回滚版核心没有,
@@ -15,9 +15,9 @@ local Blitbuffer = require("ffi/blitbuffer")
 
 local M = {}
 
--- 切到指定层(1..3):重绑 元素/撤销/重做 引用,清理进行中状态与选中。
+-- 切到指定层(1..层数;越界按层数回绕):重绑 元素/撤销/重做 引用,清理进行中状态与选中。
 function M:_switchLayer(n)
-    n = ((n - 1) % 3) + 1
+    n = ((n - 1) % #self.layers) + 1
     if n == self.active_layer then
         return
     end
@@ -77,10 +77,10 @@ end
 
 -- ============================ 显隐乒乓缓存(模块侧,v62d) ============================
 
--- 可见层掩码(1=下,2=中,4=上)
+-- 可见层掩码(第 li 层对应 bit li-1)
 function M:_visibleMask()
     local mask = 0
-    for li = 1, 3 do
+    for li = 1, #self.layers do
         if self.layer_visible[li] then
             mask = mask + 2 ^ (li - 1)
         end
@@ -143,7 +143,7 @@ function M:_pickLayerAlpha()
             self.layer_alpha[n] = v / 100
             self:_renderAll()
             -- 整层灰度值变化,partial 会留残影,补一次 "ui" 全幅匀平
-            UIManager:setDirty(self, "ui")
+            UIManager:setDirty(self, "[partial]")
         end,
         onclose = function()
             self:_syncToolLabels() -- 面板条目文本带当前值,改完即刷

@@ -13,6 +13,7 @@ local shapes = require("shapes")
 
 local Blitbuffer = require("ffi/blitbuffer")
 local UIManager = require("ui/uimanager")
+local time = require("ui/time")
 local const = require("drawingpad.const")
 
 local M = {}
@@ -56,6 +57,8 @@ function M:_renderStrokeTail(s)
     local pts = s.points
     local n = #pts
     if n == 0 then return nil end
+    -- 实时阶段按真实灰度画:实时刷新走 "ui"(GC16_FAST 波形,保灰度、无 1-bit 割裂),
+    -- 不再需要"实时黑画+收笔重画"那套
     local gray = Blitbuffer.gray(s.gray)
     -- v62s:半透明笔迹实时以**不透明**灰度直接增量画进画布(与不透明笔同一条几何快路,
     -- 计算量最小;用户选定方案"不透明灰度预览,收笔刷新再修正")。逐段混合(段间圆头
@@ -70,6 +73,7 @@ function M:_renderStrokeTail(s)
     end
     local pbb = self.canvas_bb
     local minx, miny, maxx, maxy
+    local sx, sy, sk, ex, ey -- 本批第一段起点/段号/末段终点(用于 _segRegion 裁剪)
     if not s._tip_drawn then
         -- 起点全宽笔触(按下即见;起笔即全宽,起笔处的小圆弧清晰可见)。
         -- 它的范围也计入返回值:调用方靠这个包围盒并入 _stroke_region —— 只画了起笔
@@ -95,13 +99,21 @@ function M:_renderStrokeTail(s)
         if pbb then
             shapes.crSegment(pbb, x0, y0, x1, y1, x2, y2, x3, y3, s.width, gray, s.tip)
         end
-        minx = math.min(minx or x1, x0, x1, x2, x3)
-        maxx = math.max(maxx or x1, x0, x1, x2, x3)
-        miny = math.min(miny or y1, y0, y1, y2, y3)
-        maxy = math.max(maxy or y1, y0, y1, y2, y3)
+        if not sk then sx, sy, sk = x1, y1, k end
+        ex, ey = x2, y2
+        -- bbox 只按实际渲染段端点 P_k→P_{k+1}(x1,x2) 算:之前把邻点 x0/x3 也算进来,
+        -- 刷新区域向前后各多盖一段 → 相邻两次刷新重叠 → 同一条轨迹被刷新两次
+        -- (曲线过冲由 _dirtyRegion 的 width+2 边距兜住)
+        minx = math.min(minx or x1, x1, x2)
+        maxx = math.max(maxx or x1, x1, x2)
+        miny = math.min(miny or y1, y1, y2)
+        maxy = math.max(maxy or y1, y1, y2)
         s._seg = k
     end
     if minx then
+        if sk and sk > 1 then
+            return minx, miny, maxx, maxy, sx, sy, ex, ey
+        end
         return minx, miny, maxx, maxy
     end
     return nil
@@ -115,9 +127,11 @@ function M:_renderStrokeClose(s)
     local pts = s.points
     local n = #pts / 2 -- 顶点数(扁平数组)
     if n < 2 then return nil end
+    -- 实时阶段按真实灰度画(同 _renderStrokeTail;ui/GC16_FAST 保灰度)
     local gray = Blitbuffer.gray(s.gray)
     local pbb = self.canvas_bb
     local minx, miny, maxx, maxy
+    local sx, sy, sk, ex, ey
     while (s._seg or 0) < n - 1 do
         local k = (s._seg or 0) + 1
         local j0 = math.max(1, k - 1)
@@ -125,10 +139,13 @@ function M:_renderStrokeClose(s)
         local x1, y1 = pts[2*k-1], pts[2*k]
         local x2, y2 = pts[2*k+1], pts[2*k+2]
         shapes.crSegment(pbb, x0, y0, x1, y1, x2, y2, x2, y2, s.width, gray, s.tip)
-        minx = math.min(minx or x1, x0, x1, x2)
-        maxx = math.max(maxx or x1, x0, x1, x2)
-        miny = math.min(miny or y1, y0, y1, y2)
-        maxy = math.max(maxy or y1, y0, y1, y2)
+        if not sk then sx, sy, sk = x1, y1, k end
+        ex, ey = x2, y2
+        -- bbox 只按实际渲染段端点 P_k→P_{k+1}(x1,x2),不含邻点 x0(同上,防刷新区域重叠)
+        minx = math.min(minx or x1, x1, x2)
+        maxx = math.max(maxx or x1, x1, x2)
+        miny = math.min(miny or y1, y1, y2)
+        maxy = math.max(maxy or y1, y1, y2)
         s._seg = k
     end
     -- 微段模式跳过各段终点盖章,整笔终点显式补一次(与 shapes.polyline 一致,
@@ -142,6 +159,9 @@ function M:_renderStrokeClose(s)
         maxy = math.max(maxy or ey, ey)
     end
     if minx then
+        if sk and sk > 1 then
+            return minx, miny, maxx, maxy, sx, sy, ex, ey
+        end
         return minx, miny, maxx, maxy
     end
     return nil
@@ -169,18 +189,28 @@ function M:_extendStroke(x, y)
     end
     pts[#pts + 1] = x
     pts[#pts + 1] = y
-    local rx0, ry0, rx1, ry1 = self:_renderStrokeTail()
+    local rx0, ry0, rx1, ry1, sx, sy, ex, ey = self:_renderStrokeTail()
     if not rx0 then
         return
     end
     -- 节流刷新:数据实时进画布,屏幕按窗口合并区域刷新(墨水屏不逐事件刷新,防卡顿);
-    -- 粗笔画用更宽的节流窗口,减少波形刷新次数
+    -- 粗笔画用更宽的节流窗口,减少波形刷新次数。
+    -- 有共享起点(sx,sy)时起点侧不扩边距、终点侧只扩笔半径,避免与上一次刷新区域重叠
+    -- (=同一条轨迹刷两次)
     self._stroke_region = self:_mergeRegions(self._stroke_region,
-        self:_dirtyRegion(rx0, ry0, rx1, ry1, s.width + 2))
+        self:_segRegion(rx0, ry0, rx1, ry1, s.width + 2, sx, sy, ex, ey))
+    local interval = (s.width >= const.THICK_WIDTH)
+        and const.THICK_REFRESH_INTERVAL or const.STROKE_REFRESH_INTERVAL
+    -- 前沿触发:距上次刷新已 ≥ 节流窗口(墨水屏波形阻塞一次通常就远超窗口)时立即刷,
+    -- 不再白等一个窗口——否则每次阻塞结束后轨迹都要迟 0.06s 才跟上手指。
+    -- 窗口内才排尾沿定时器(速率上限不变)
+    if not self._stroke_repaint_pending
+        and time.now() - (self._stroke_last_flush or 0) >= time.s(interval) then
+        self:_flushStrokeRepaint()
+        return
+    end
     if not self._stroke_repaint_pending then
         self._stroke_repaint_pending = true
-        local interval = (s.width >= const.THICK_WIDTH)
-            and const.THICK_REFRESH_INTERVAL or const.STROKE_REFRESH_INTERVAL
         -- 存闭包引用:scheduleIn 返回 nil 取不到句柄,unschedule 按闭包引用取消,
         -- 关闭/切工具时靠 _invalidateTasks 里对同一闭包 unschedule 作废任务
         local fn = function()
@@ -245,12 +275,15 @@ function M:_flushStrokeRepaint()
     end
     local reg = self._stroke_region
     self._stroke_region = nil
+    self._stroke_last_flush = time.now()
     if not reg then
         return
     end
     -- v62s:半透明实时的不透明预览无需节流回调干预(增量画进画布与不透明笔同路),
     -- 收笔时整笔区域重放统一修正为半透明
-    UIManager:setDirty(self, "partial", reg)
+    -- 实时描轨迹用 "ui"(GC16_FAST):保真实灰度、无 fast(DU 1-bit)的割裂感,
+    -- 且不参与 partial→full 升级计数(去掉跟手慢的根因)
+    UIManager:setDirty(self, "[partial]", reg)
 end
 
 -- 抽稀:点数超 MAX_STROKE_POINTS 时均匀保留(保首尾)。
@@ -289,14 +322,16 @@ function M:_finishStroke(x, y)
     end
     -- 增量消费剩余点 + 收尾半段(从最后中点弯到末点,与 shapes.polyline 一致)。
     -- 显式传 s:_finishStroke 入口已把 self._stroke 置 nil,内部不能再读它
-    local rx0, ry0, rx1, ry1 = self:_renderStrokeTail(s)
-    local cx0, cy0, cx1, cy1 = self:_renderStrokeClose(s)
+    local rx0, ry0, rx1, ry1, tsx, tsy, tex, tey = self:_renderStrokeTail(s)
+    local cx0, cy0, cx1, cy1, csx, csy, cex, cey = self:_renderStrokeClose(s)
     if rx0 or cx0 then
         local minx = math.min(rx0 or cx0, cx0 or rx0)
         local miny = math.min(ry0 or cy0, cy0 or ry0)
         local maxx = math.max(rx1 or cx1, cx1 or rx1)
         local maxy = math.max(ry1 or cy1, cy1 or ry1)
-        last_reg = self:_dirtyRegion(minx, miny, maxx, maxy, s.width + 2)
+        -- 起点/终点侧裁剪:避免与上一次刷新区域在共享端点处重叠(同一条轨迹刷两次)
+        last_reg = self:_segRegion(minx, miny, maxx, maxy, s.width + 2,
+            tsx or csx, tsy or csy, cex or tex, cey or tey)
     end
     if #s.points > 0 then
         -- 超长笔画均匀抽稀(保首尾):限制单笔内存与后续扫描成本
@@ -347,8 +382,8 @@ function M:_finishStroke(x, y)
         if not snap then
             replay = true
         else
-            local active = self.active_layer or 2
-            for li = active + 1, 3 do
+            local active = self.active_layer or const.LAYER_DEFAULT
+            for li = active + 1, const.LAYER_COUNT do
                 if self.layer_visible[li] and #self.layers[li] > 0 then
                     replay = true
                     break
@@ -365,7 +400,7 @@ function M:_finishStroke(x, y)
                     self:_invalidateVisCache()
                 end
             end
-            UIManager:setDirty(self, "partial", sreg)
+            UIManager:setDirty(self, "[partial]", sreg)
         end
         if snap then
             snap:free()
@@ -373,12 +408,14 @@ function M:_finishStroke(x, y)
         return
     end
     self:_commitRegionReplay(region)
+    -- 收笔刷新:实时阶段已按真实灰度画进画布(ui/GC16_FAST 保灰度),收笔只需
+    -- 把尾段/累积区域局刷出(不再整笔重画)
     if self._stroke_repaint_pending then
         -- 节流回调挂起中:保留累积区域由回调刷屏(避免 nil 区域整屏 partial)
     else
         self._stroke_region = nil
         if region then
-            UIManager:setDirty(self, "partial", region)
+            UIManager:setDirty(self, "[partial]", region)
         end
     end
 end
@@ -399,8 +436,8 @@ function M:_commitRegionReplay(region)
     local ry0 = math.floor(region.y)
     local rx1 = math.min(self.canvas_w, math.ceil(region.x + region.w))
     local ry1 = math.min(self.canvas_h, math.ceil(region.y + region.h))
-    local active = self.active_layer or 2
-    for li = active + 1, 3 do
+    local active = self.active_layer or const.LAYER_DEFAULT
+    for li = active + 1, const.LAYER_COUNT do
         if self.layer_visible[li] and #self.layers[li] > 0 then
             for _, el in ipairs(self.layers[li]) do
                 local b = el._bbox or self:_elementBBox(el)
@@ -435,7 +472,7 @@ function M:_commitDot(x, y)
     self:_log("commit dot", x, y, "width", el.width)
     local region = self:_dirtyRegion(x, y, x, y, el.width + 2)
     self:_commitRegionReplay(region)
-    UIManager:setDirty(self, "partial", region)
+    UIManager:setDirty(self, "[partial]", region)
 end
 
 -- ============================ 图形工具 ============================
@@ -480,7 +517,8 @@ function M:_scheduleShapePreview(x, y)
     if self.preview then
         local old = self.preview
         self.preview = nil
-        UIManager:setDirty(self, "partial", self:_elementRegion(old))
+        -- 实时预览清除:fast 黑快刷(结果由收笔 partial 重画修正)
+        UIManager:setDirty(self, "[partial]", self:_elementRegion(old))
     end
     self._shape_pos = { x = x, y = y }
     local fn = function()
@@ -505,7 +543,8 @@ function M:_maybeShowShapePreview()
     if self.preview and not self:_shapeIsEmpty(self.preview) then
         self._shape_preview_region = self:_elementRegion(self.preview)
         self:_log("preview shown", self.preview.kind)
-        UIManager:setDirty(self, "partial", self._shape_preview_region)
+        -- 实时图形预览:fast 黑快刷(收笔 _commitShape 的 partial 按真实灰度重画)
+        UIManager:setDirty(self, "[partial]", self._shape_preview_region)
     else
         self.preview = nil -- 过小形状不显示预览(落笔同样会被防抖丢弃)
     end
@@ -559,7 +598,7 @@ function M:_commitShape(x, y)
     self._shape_preview_region = nil
     if not start then
         if prev_region then
-            UIManager:setDirty(self, "partial", prev_region)
+            UIManager:setDirty(self, "[partial]", prev_region)
         end
         return
     end
@@ -567,14 +606,14 @@ function M:_commitShape(x, y)
     local el = self:_buildShapeElement(self.tool, start.x, start.y, x1, y1, start.gray, start.width, start.alpha, start.blend)
     if not el then
         if prev_region then
-            UIManager:setDirty(self, "partial", prev_region)
+            UIManager:setDirty(self, "[partial]", prev_region)
         end
         return
     end
     if self:_shapeIsEmpty(el) then
         self:_log("shape skipped (empty)", el.kind)
         if prev_region then
-            UIManager:setDirty(self, "partial", prev_region)
+            UIManager:setDirty(self, "[partial]", prev_region)
         end
         return
     end
@@ -588,7 +627,7 @@ function M:_commitShape(x, y)
     -- 上方有可见图层时重放恢复层序(新形状不能压住高层墨迹)
     local region = self:_mergeRegions(self:_elementRegion(el), prev_region)
     self:_commitRegionReplay(region)
-    UIManager:setDirty(self, "partial", region)
+    UIManager:setDirty(self, "[partial]", region)
 end
 
 -- 落笔防抖:形状尺寸小于阈值视为误触丢弃(零尺寸同样丢弃)。
@@ -629,7 +668,7 @@ function M:_deleteElements(idxs, els)
     end
     if region then
         self:_redrawRegion(region)
-        UIManager:setDirty(self, "partial", region)
+        UIManager:setDirty(self, "[partial]", region)
     end
 end
 
@@ -956,7 +995,7 @@ function M:_fillAt(x, y)
     self:_clearRedo()
     local region = self:_elementRegion(el)
     self:_redrawRegion(region)
-    UIManager:setDirty(self, "partial", region)
+    UIManager:setDirty(self, "[partial]", region)
     self:_log("fill at", x, y, #spans, "spans")
 end
 
@@ -1063,7 +1102,7 @@ function M:_commitFillPath(s)
             local region = self:_elementRegion(s)
             if region then
                 self:_redrawRegion(region)
-                UIManager:setDirty(self, "partial", region)
+                UIManager:setDirty(self, "[partial]", region)
             end
         end
         return
@@ -1086,7 +1125,7 @@ function M:_commitFillPath(s)
         -- 共线退化:清掉路径墨迹,不留填充
         if path_region then
             self:_redrawRegion(path_region)
-            UIManager:setDirty(self, "partial", path_region)
+            UIManager:setDirty(self, "[partial]", path_region)
         end
         return
     end
@@ -1103,7 +1142,7 @@ function M:_commitFillPath(s)
     -- 白刷 路径区域∪填充区域 并重绘:fill 元素被重绘,路径非元素不重绘 → 路径墨迹消失
     local region = self:_mergeRegions(path_region, self:_elementRegion(el))
     self:_redrawRegion(region)
-    UIManager:setDirty(self, "partial", region)
+    UIManager:setDirty(self, "[partial]", region)
     self:_log("fill closed path", #spans, "spans")
 end
 

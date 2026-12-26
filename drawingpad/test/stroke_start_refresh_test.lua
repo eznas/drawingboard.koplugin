@@ -110,8 +110,8 @@ elseif calls[#calls].region then
     fails[#fails + 1] = "整笔: 唯一那发无区域刷新不是收笔(说明是起笔/中途在整屏刷)"
 end
 if empty > 0 then fails[#fails + 1] = "整笔: " .. empty .. " 次空区域刷新" end
-if #canvas.layers[2] ~= 1 then
-    fails[#fails + 1] = "整笔未提交为 1 个元素(实际 " .. #canvas.layers[2] .. ")"
+if #canvas.layers[canvas.active_layer] ~= 1 then
+    fails[#fails + 1] = "整笔未提交为 1 个元素(实际 " .. #canvas.layers[canvas.active_layer] .. ")"
 end
 
 if #fails > 0 then

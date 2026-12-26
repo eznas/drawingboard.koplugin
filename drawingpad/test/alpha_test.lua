@@ -144,7 +144,7 @@ section("layer alpha multiply", function()
     local canvas = newCanvas()
     canvas:_setTool("brush")
     canvas.alpha = 1.0
-    canvas.layer_alpha[2] = 0.5 -- 当前层(中层)整体 50%
+    canvas.layer_alpha[3] = 0.5 -- 当前层(默认图层3)整体 50%
     canvas:onTap(nil, { pos = { x = 150, y = 400 } })
     local el = canvas.elements[1]
     check(el.alpha == 1.0, "element alpha untouched")
