@@ -195,10 +195,11 @@ function M:_extendStroke(x, y)
     end
     -- 节流刷新:数据实时进画布,屏幕按窗口合并区域刷新(墨水屏不逐事件刷新,防卡顿);
     -- 粗笔画用更宽的节流窗口,减少波形刷新次数。
-    -- 有共享起点(sx,sy)时起点侧不扩边距、终点侧只扩笔半径,避免与上一次刷新区域重叠
-    -- (=同一条轨迹刷两次)
+    -- 2026-12-26:实时笔画区域改为累加重叠(_dirtyRegion 合并),不再用 _segRegion 裁掉
+    -- 相邻区域的重叠——AUTO 波形下严格不重叠的窄条会出现多个缺口(brushtest 用重叠
+    -- 累计区域则线条流畅无缺口);宁可少量重叠刷新,也不要断线。
     self._stroke_region = self:_mergeRegions(self._stroke_region,
-        self:_segRegion(rx0, ry0, rx1, ry1, s.width + 2, sx, sy, ex, ey))
+        self:_dirtyRegion(rx0, ry0, rx1, ry1, s.width + 2))
     local interval = (s.width >= const.THICK_WIDTH)
         and const.THICK_REFRESH_INTERVAL or const.STROKE_REFRESH_INTERVAL
     -- 前沿触发:距上次刷新已 ≥ 节流窗口(墨水屏波形阻塞一次通常就远超窗口)时立即刷,
@@ -329,9 +330,8 @@ function M:_finishStroke(x, y)
         local miny = math.min(ry0 or cy0, cy0 or ry0)
         local maxx = math.max(rx1 or cx1, cx1 or rx1)
         local maxy = math.max(ry1 or cy1, cy1 or ry1)
-        -- 起点/终点侧裁剪:避免与上一次刷新区域在共享端点处重叠(同一条轨迹刷两次)
-        last_reg = self:_segRegion(minx, miny, maxx, maxy, s.width + 2,
-            tsx or csx, tsy or csy, cex or tex, cey or tey)
+        -- 收笔尾段同样用带边距的整块区域(与实时段一致的重叠策略,防末段缺口)
+        last_reg = self:_dirtyRegion(minx, miny, maxx, maxy, s.width + 2)
     end
     if #s.points > 0 then
         -- 超长笔画均匀抽稀(保首尾):限制单笔内存与后续扫描成本

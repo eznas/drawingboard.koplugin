@@ -366,6 +366,7 @@ local TOGGLE_BUTTONS = {
       on_tap = function(s) s:_clearAll() end },
     -- v62d:保存=工程文件(.drawing,可重新打开继续编辑);输出=导出 PNG
     -- v62e 排序(左→右,上→下):撤销 重做 / 清空 打开 / 输出 保存 / 关于 退出
+    -- v67b:交换「保存」与「关于」→ 输出 关于 / 保存 退出
     { id = "open_proj_btn", cat = "func", label = "Open", close_on_tap = true,
       on_tap = function(s) s:_openProject() end },
     -- v64:导入 PNG 图片作为对象(缩放/裁剪/移动;导入即选中)
@@ -375,8 +376,6 @@ local TOGGLE_BUTTONS = {
       on_tap = function(s) s:_importImage() end },
     { id = "save_btn",  cat = "func", label = "Export", close_on_tap = true,
       on_tap = function(s) s:_save() end },
-    { id = "save_proj_btn", cat = "func", label = "Save", close_on_tap = true,
-      on_tap = function(s) s:_saveProject() end },
     { id = "about_btn", cat = "func", label = "About",
       on_tap = function(s)
           -- 先关功能面板再弹关于,避免面板还开着盖在底下(弹窗/面板互斥)
@@ -385,6 +384,8 @@ local TOGGLE_BUTTONS = {
           end
           s:_showAbout()
       end },
+    { id = "save_proj_btn", cat = "func", label = "Save", close_on_tap = true,
+      on_tap = function(s) s:_saveProject() end },
     { id = "exit_btn",  cat = "func", label = "Exit",
       on_tap = function(s) s:_onClose() end },
 }
