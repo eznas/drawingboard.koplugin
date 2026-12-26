@@ -132,7 +132,8 @@ local LAYER_DEFAULT = 3
 
 -- 插件版本与作者(关于弹窗;版本与 GitHub eznas/drawingboard.koplugin 保持一致或更高)
 -- v66:5 图层(图层1..5,默认图层3)+ 墨水屏刷新调优(画笔期波形 AUTO、[partial] 局刷、前沿触发节流)
-local PLUGIN_VERSION = "v66"
+-- v67:撤销/重做/清空/输出 无目标时弹提示(输出以可见层内容为准)+ 同文案 Toast 不叠加
+local PLUGIN_VERSION = "v67"
 local PLUGIN_AUTHOR = "eznas"
 
 -- 图层命名:索引 n = "Layer n"(中文经 i18n 字典 → "图层n");1 最先绘制(最底)、

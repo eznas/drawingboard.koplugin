@@ -15,6 +15,12 @@ local _ = require("gettext")
 
 local M = {}
 
+-- 无目标可执行时的提示(撤销/重做到头、图层已空、画板无内容可输出):
+-- 原来是静默 return,看起来像按键失灵;统一弹 2 秒 Toast
+local function hint(en, zh)
+    components.showToast(L.t(en, zh), 2)
+end
+
 -- v61p 清理:v59b 扁平化后 旧合并按钮家族(_doUndoRedo/_toggleUndoMode/
 -- _doRefreshClear/_toggleClearMode)与 undo_mode/clear_mode 字段已无 UI 入口,全删
 
@@ -51,6 +57,7 @@ end
 function M:_undo()
     local rec = table.remove(self.undo)
     if not rec then
+        hint("Nothing to undo", "没有可撤销的操作")
         return
     end
     local region = nil
@@ -114,6 +121,7 @@ end
 function M:_redo()
     local rec = table.remove(self.redo)
     if not rec then
+        hint("Nothing to redo", "没有可重做的操作")
         return
     end
     local region = nil
@@ -170,6 +178,8 @@ end
 
 function M:_clearAll()
     if #self.elements == 0 then
+        -- 只清当前层:当前层已空就没有可清的目标
+        hint("This layer is already empty", "当前图层已是空的")
         return
     end
     UIManager:show(ConfirmBox:new{
@@ -204,10 +214,19 @@ end
 -- ============================ 保存 ============================
 
 -- 保存:弹对话框(文件名输入 + 文件夹选择),确认后延迟执行裁剪+编码。
--- 空画板直接提示,不进对话框
+-- 无内容可输出时直接提示,不进对话框
 function M:_save()
-    if #self.elements == 0 then
-        components.showToast(_("Canvas is empty, nothing to save."), 2)
+    -- 输出的是整幅画布(_doSave 写 canvas_bb = 各可见层合成):可见层都没内容才算无目标。
+    -- 旧判断只看当前层,当前层空、别的层有内容时会误报"画板是空的"
+    local has_content = false
+    for i, els in ipairs(self.layers) do
+        if self.layer_visible[i] and #els > 0 then
+            has_content = true
+            break
+        end
+    end
+    if not has_content then
+        hint("Canvas is empty, nothing to export.", "画板是空的,没有内容可输出。")
         return
     end
     local dlg

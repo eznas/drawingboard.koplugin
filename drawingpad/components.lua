@@ -220,13 +220,19 @@ end
 
 -- ============================ Toast ============================
 
--- 统一 Toast(InfoMessage 包装)。timeout 缺省 = 常驻(点按关闭),传秒数则到时自动关
+-- 统一 Toast(InfoMessage 包装)。timeout 缺省 = 常驻(点按关闭),传秒数则到时自动关。
+-- 同一条提示还在屏上时不重复弹(连点"撤销"直到无步可撤,每下都会触发,叠一串只会多刷屏)
 function M.showToast(text, timeout)
-    local o = { text = L.x(text) }
+    local msg = L.x(text)
+    if M._toast and M._toast.text == msg and UIManager:isWidgetShown(M._toast) then
+        return
+    end
+    local o = { text = msg }
     if timeout then
         o.timeout = timeout
     end
-    UIManager:show(InfoMessage:new(o))
+    M._toast = InfoMessage:new(o)
+    UIManager:show(M._toast)
 end
 
 -- ============================ ValuePicker(值调节弹窗) ============================
