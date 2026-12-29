@@ -26,9 +26,9 @@ local DRAG_ROTATE_RECALC_ANGLE = 0.03
 -- 笔画刷新节流间隔(秒):墨水屏波形更新有上限,逐 pan 事件刷新会排队滞后(卡顿);
 -- 窗口内只排一次重绘并合并刷新区域,收笔时立即补一次刷新
 -- 粗笔画(线宽 ≥ THICK_WIDTH)刷新区域大、压力高,节流间隔再放宽以减少波形刷新次数
-local STROKE_REFRESH_INTERVAL = 0.06
+local STROKE_REFRESH_INTERVAL = 0.04
 local THICK_WIDTH = 32
-local THICK_REFRESH_INTERVAL = 0.1
+local THICK_REFRESH_INTERVAL = 0.08
 
 -- 橡皮点选容差(px):点击点离最近墨迹超过该距离视为点空白,不删除
 local PICK_TOLERANCE = 20
@@ -62,7 +62,7 @@ local GESTURE_PAN_THRESHOLD_DP = 10
 -- 用比例缩放(新值/500)实现,不依赖 time 模块与单位,用户自设的间隔同比例缩短。
 -- 副作用:工具栏长按切换变灵敏——落笔到抬笔慢于该间隔的点按会被判成长按,
 -- 触发次要功能(切到 [重做]/[清空] 等模式);若常误触,调回 350~400
-local GESTURE_HOLD_INTERVAL_MS = 300
+local GESTURE_HOLD_INTERVAL_MS = 350
 
 -- 起笔防抖拆成两个阶段(v56,起笔曲线优化):
 -- ① STROKE_EARLY_TRIGGER_DIST:按下后移动超过该距离就正式起笔(转进行中笔画)。
@@ -133,7 +133,7 @@ local LAYER_DEFAULT = 3
 -- 插件版本与作者(关于弹窗;版本与 GitHub eznas/drawingboard.koplugin 保持一致或更高)
 -- v66:5 图层(图层1..5,默认图层3)+ 墨水屏刷新调优(画笔期波形 AUTO、[partial] 局刷、前沿触发节流)
 -- v67:撤销/重做/清空/输出 无目标时弹提示(输出以可见层内容为准)+ 同文案 Toast 不叠加
-local PLUGIN_VERSION = "v67"
+local PLUGIN_VERSION = "v68"
 local PLUGIN_AUTHOR = "eznas"
 
 -- 图层命名:索引 n = "Layer n"(中文经 i18n 字典 → "图层n");1 最先绘制(最底)、

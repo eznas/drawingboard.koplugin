@@ -651,7 +651,8 @@ function DrawingCanvas:_redrawRegion(region)
     if not self.canvas_bb or not region then
         return
     end
-    local rx0, ry0 = math.floor(region.x), math.floor(region.y)
+    local rx0 = math.max(0, math.floor(region.x))
+    local ry0 = math.max(0, math.floor(region.y))
     local rx1 = math.min(self.canvas_w, math.ceil(region.x + region.w))
     local ry1 = math.min(self.canvas_h, math.ceil(region.y + region.h))
     if rx1 <= rx0 or ry1 <= ry0 then

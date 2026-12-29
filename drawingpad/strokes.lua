@@ -184,6 +184,26 @@ function M:_extendStroke(x, y)
     -- 圆头/粗线在步距内的墨迹完全重叠,视觉无差异,但单笔点数量级下降,
     -- 长会话的内存与橡皮/保存扫描成本都显著收敛
     local min_step = math.min(3, math.max(1, math.floor(s.width / 8)))
+    -- 滑动平均滤波原始输入点(纯因果:只改本次新追加的点,历史点绝不再动,
+    -- 不依赖时间戳,卡顿批量到达也稳定;滤后点进 s.points,实时与重绘逐像素一致)
+    local rw = s._raw_win or {}
+    rw[#rw + 1] = x
+    rw[#rw + 1] = y
+    if #rw > 2 * 5 then
+        table.remove(rw, 1)
+        table.remove(rw, 1)
+    end
+    s._raw_win = rw
+    if #rw >= 2 * 2 and #pts >= 2 * 4 then
+        local sx, sy, cnt = 0, 0, 0
+        for j = 1, #rw, 2 do
+            sx = sx + rw[j]
+            sy = sy + rw[j + 1]
+            cnt = cnt + 1
+        end
+        x = math.floor(sx / cnt * 2 + 0.5) / 2
+        y = math.floor(sy / cnt * 2 + 0.5) / 2
+    end
     if lx and math.abs(lx - x) < min_step and math.abs(ly - y) < min_step then
         return
     end

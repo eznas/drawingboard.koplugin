@@ -121,6 +121,10 @@ function M:_buildToolbar()
             icon_rotation_angle = d.icon_rotation_angle or 0,
             icon_width = icon_px,
             icon_height = icon_px,
+            -- 186:不设宽高时命中框只有图标大小(~37px),点格子空隙会穿透到画布 onTap;
+            -- 拉满整格覆盖整格宽。不要加 vsync(回调会重建工具栏使按钮失效,段错误)。
+            width = cell_w,
+            height = row_h,
             bordersize = 0,
             callback = function()
                 -- v62g:一级图标中心 x(弹窗水平锚定)
@@ -517,8 +521,10 @@ function M:_showCategoryMenu(cat)
     self._panel_bt = bt
     -- 面板互斥:换分类时先关旧面板(其 onCloseWidget 会清 _open_cat)
     if self._category_popup then
-        UIManager:close(self._category_popup, "[partial]")
+        local oldp = self._category_popup
         self._category_popup = nil
+        self._open_cat = nil
+        UIManager:close(oldp, "ui", oldp.dimen)
     end
     self._open_cat = cat
     self:_refreshToolbar()
