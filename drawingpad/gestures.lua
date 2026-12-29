@@ -19,6 +19,7 @@ local const = require("drawingpad.const")
 local M = {}
 
 function M:onTap(_, ges)
+    if self._stroke and self._touch_active then return true end
     local committed = false -- 点按是否改变墨迹/对象(决定是否抬笔全刷;文字弹窗/纯选中也算轻量变更不刷)
     if ges and ges.pos then
         local x, y = self:_toCanvas(ges.pos.x, ges.pos.y)
@@ -72,6 +73,7 @@ function M:onTap(_, ges)
 end
 
 function M:onPan(_, ges)
+    self._touch_active = true
     if not ges or not ges.pos then
         return true
     end
@@ -98,8 +100,11 @@ function M:onPan(_, ges)
                 self:_finishStroke(nil)
             end
         end
-        if not self._stroke and ges.start_pos then
-            local sx, sy = self:_toCanvas(ges.start_pos.x, ges.start_pos.y)
+        if not self._stroke then
+            -- 有 start_pos 优先用按下点;手势中断后无 start_pos 的连续移动点,用当前点做锚点续笔
+            local bx = (ges.start_pos and ges.start_pos.x) or ges.pos.x
+            local by = (ges.start_pos and ges.start_pos.y) or ges.pos.y
+            local sx, sy = self:_toCanvas(bx, by)
             if sx and not self._stroke_pending then
                 self._stroke_pending = { x = sx, y = sy, micro = {} }
             end
@@ -127,13 +132,14 @@ function M:onPan(_, ges)
                         points[#points + 1] = mp.x
                         points[#points + 1] = mp.y
                     end
+                    local cgray, cwidth = self:_brushGrayWidth()
                     self._stroke = {
                         kind = "freehand",
                         points = points,
-                        gray = self:_resolveGray(),
+                        gray = cgray,
                         alpha = self:_resolveAlpha(), blend = self.alpha_blend,
                         -- 描边填:描边固定 1px(只界定区域,不随粗细设置)
-                        width = (self.tool == "fill") and 1 or self:_resolveWidth(),
+                        width = (self.tool == "fill") and 1 or cwidth,
                         tip = self.tip,
                     }
                     -- 起笔:先把已画内容(起笔圆点/刚渲染出的首段)的包围盒并入累积区域,
@@ -227,6 +233,7 @@ function M:_penUpRefresh()
 end
 
 function M:onPanRelease(_, ges)
+    self._touch_active = false
     local committed = false -- 本次手势是否提交了墨迹/对象变更(决定是否抬笔全刷)
     if self._stroke then
         if ges and ges.pos then
@@ -251,12 +258,13 @@ function M:onPanRelease(_, ges)
                 points[#points + 1] = mp.x
                 points[#points + 1] = mp.y
             end
+            local cgray, cwidth = self:_brushGrayWidth()
             self._stroke = {
                 kind = "freehand",
                 points = points,
-                gray = self:_resolveGray(),
+                gray = cgray,
                 alpha = self:_resolveAlpha(), blend = self.alpha_blend,
-                width = (self.tool == "fill") and 1 or self:_resolveWidth(),
+                width = (self.tool == "fill") and 1 or cwidth,
                 tip = self.tip,
             }
             local rx0, ry0, rx1, ry1 = self:_renderStrokeTail()
@@ -443,12 +451,13 @@ function M:onSwipe(_, ges)
                 points[#points + 1] = x
                 points[#points + 1] = y
             end
+            local cgray, cwidth = self:_brushGrayWidth()
             self._stroke = {
                 kind = "freehand",
                 points = points,
-                gray = self:_resolveGray(),
+                gray = cgray,
                 alpha = self:_resolveAlpha(), blend = self.alpha_blend,
-                width = (tool == "fill") and 1 or self:_resolveWidth(),
+                width = (tool == "fill") and 1 or cwidth,
                 tip = self.tip,
             }
             local rx0, ry0, rx1, ry1 = self:_renderStrokeTail()
@@ -464,12 +473,13 @@ function M:onSwipe(_, ges)
                 return true
             end
             -- 纯快速直线
+            local cgray, cwidth = self:_brushGrayWidth()
             local stroke = {
                 kind = "freehand",
                 points = shapes.packPoints({ sx, sy, x, y }),
-                gray = self:_resolveGray(),
+                gray = cgray,
                 alpha = self:_resolveAlpha(), blend = self.alpha_blend,
-                width = self:_resolveWidth(),
+                width = cwidth,
                 tip = self.tip,
             }
             shapes.thickLine(self:_alphaBB(self.canvas_bb, stroke), sx, sy, x, y,
@@ -548,6 +558,12 @@ end
 -- 收笔前短暂停留会被判定为 hold 系手势(hold_pan/hold_release)而非 pan/pan_release;
 -- 统一转发到 pan 逻辑,保证上一笔落盘、下一笔不连笔
 function M:onHoldPan(_, ges)
+    -- holdState 中只发 hold_pan:若进行中的笔画仍存活,直接并入原笔(不断流);
+    -- 若中途因双指/切工具等外部原因收掉而手指未抬起,从当前位置续笔(不拉回旧起点)。
+    if not self._stroke and ges and ges.pos
+        and (self.tool == "brush" or (self.tool == "fill" and self.fill_mode == "path")) then
+        self._stroke_pending = nil -- 清掉旧按下点锚点,防连回起点
+    end
     return self:onPan(nil, ges)
 end
 
@@ -560,9 +576,11 @@ end
 -- 继续拖动(hold_pan)扩展同一条笔画,松手收笔整体落盘(不拖则成单个圆点);
 -- 已有进行中笔画则先在停留点收笔
 function M:onHold(_, ges)
+    -- 手未抬起只是中途稍停:绝不收掉进行中的笔画(原逻辑收笔后 KOReader 进入 holdState,
+    -- 后续只发 hold_pan 不发 pan,而 onPan 因 _stroke_pending 为 nil 丢弃全部移动点,
+    -- 造成"画着画着断流、抬手重落笔才好")。
     if self._stroke then
-        local x, y = self:_toCanvas(ges.pos.x, ges.pos.y)
-        self:_finishStroke(x, y)
+        return true
     elseif (self.tool == "brush" or (self.tool == "fill" and self.fill_mode == "path"))
         and ges and ges.pos then
         local x, y = self:_toCanvas(ges.pos.x, ges.pos.y)
@@ -578,13 +596,14 @@ function M:onHold(_, ges)
                 points[#points + 1] = mp.x
                 points[#points + 1] = mp.y
             end
+            local cgray, cwidth = self:_brushGrayWidth()
             self._stroke = {
                 kind = "freehand",
                 points = points,
-                gray = self:_resolveGray(),
+                gray = cgray,
                 alpha = self:_resolveAlpha(), blend = self.alpha_blend,
                 -- 描边填:描边固定 1px(只界定区域,不随粗细设置)
-                width = (self.tool == "fill") and 1 or self:_resolveWidth(),
+                width = (self.tool == "fill") and 1 or cwidth,
                 tip = self.tip,
             }
             local rx0, ry0, rx1, ry1 = self:_renderStrokeTail()
@@ -605,7 +624,99 @@ end
 --   ges_hold_interval → 按比例缩放(GESTURE_HOLD_INTERVAL_MS/500,不依赖 time 模块/单位)
 -- 关闭时还原。不改 KOReader 源码、不影响画板以外的手势行为。
 -- require 放方法内(pcall 保护),避免 headless 测试 / wbuilder 场景下的加载顺序问题
+
+
+
+-- 单指锁定(219 真机实测根因修复):
+-- 掌触/小指根误碰屏幕时,cyttsp 驱动会在 slot 1 上报第二触点,KOReader 手势状态机随即切入
+-- 双指手势(two_finger_pan/inward_pan),随后把主手指触点转入忽略态(voidState),导致后续上百帧
+-- 单指移动被状态机静默丢弃(日志实证 OUT[] 连续上百帧为空,用户看到"画着画着断流需重落笔")。
+-- 画板期间在 feedEvent 外层只放行「主触点」所在的 slot;若驱动未报旧 id=-1 直接换号,先补一帧
+-- id=-1 让旧笔正常走 pan_release 收笔,再处理新触点——彻底杜绝双指吞点与漏收笔。
+local function _sfl_wrap_feedEvent(gd)
+    if gd._drawingpad_sfl_orig then return end
+    local orig = gd.feedEvent
+    gd._drawingpad_sfl_orig = orig
+    gd._drawingpad_sfl_slot = nil
+    gd._drawingpad_sfl_id = nil
+    gd.feedEvent = function(self, tevs)
+        local slot = self._drawingpad_sfl_slot
+        local lid = self._drawingpad_sfl_id
+        if slot == nil then
+            -- 空闲:在本帧里找第一根落下的主触点锁定(若本帧只有抬起,直接放行清状态)
+            local first_new
+            for _, t in ipairs(tevs) do
+                if t.id and t.id ~= -1 and not first_new then
+                    first_new = t
+                    break
+                end
+            end
+            if first_new then
+                slot = first_new.slot
+                lid = first_new.id
+                self._drawingpad_sfl_slot = slot
+                self._drawingpad_sfl_id = lid
+            else
+                return orig(self, tevs)
+            end
+        end
+        local out = {}
+        for _, t in ipairs(tevs) do
+            if t.slot == slot then
+                if t.id == -1 then
+                    out[#out + 1] = t -- 主触点抬起:放行让状态机发 pan_release 并清 contact
+                    self._drawingpad_sfl_slot = nil
+                    self._drawingpad_sfl_id = nil
+                    slot = nil
+                    break -- 本帧其余 slot(第二根手指)全部丢弃
+                elseif t.id == lid then
+                    out[#out + 1] = t -- 同一根主手指移动/按下:放行
+                else
+                    -- 驱动未报 id=-1 就换了 tracking_id:先补发旧 id=-1 收旧笔,再锁定新 id
+                    out[#out + 1] = { slot = slot, id = -1, x = t.x, y = t.y, timev = t.timev }
+                    orig(self, out)
+                    out = {}
+                    self._drawingpad_sfl_id = t.id
+                    lid = t.id
+                    out[#out + 1] = t
+                end
+            end
+            -- 非主触点槽位的帧全部忽略(防双指)
+        end
+        if #out > 0 then
+            return orig(self, out)
+        end
+        return {}
+    end
+end
+
+
+function M:_applySingleFingerLock()
+    local ok, gd = pcall(function()
+        local Device = require("device")
+        return Device.input and Device.input.gesture_detector or nil
+    end)
+    if ok and gd then
+        _sfl_wrap_feedEvent(gd)
+    end
+end
+
+function M:_restoreSingleFingerLock()
+    local ok, gd = pcall(function()
+        local Device = require("device")
+        return Device.input and Device.input.gesture_detector or nil
+    end)
+    if not ok or not gd then return end
+    if gd._drawingpad_sfl_orig then
+        gd.feedEvent = gd._drawingpad_sfl_orig
+        gd._drawingpad_sfl_orig = nil
+        gd._drawingpad_sfl_slot = nil
+        gd._drawingpad_sfl_id = nil
+    end
+end
+
 function M:_applyGestureTuning()
+    self:_applySingleFingerLock()
     local ok, gd = pcall(function()
         local Device = require("device")
         return Device.input and Device.input.gesture_detector or nil
@@ -626,6 +737,7 @@ function M:_applyGestureTuning()
 end
 
 function M:_restoreGestureTuning()
+    self:_restoreSingleFingerLock()
     local ok, gd = pcall(function()
         local Device = require("device")
         return Device.input and Device.input.gesture_detector or nil

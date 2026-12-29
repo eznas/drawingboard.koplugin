@@ -648,6 +648,11 @@ end
 -- 的像素涂回低层墨迹(低层大灰填+高层白填=灰盖白)。临时 BB 保证区域外
 -- 像素零扰动、区域内与全量重放逐像素一致。
 function DrawingCanvas:_redrawRegion(region)
+    -- 外部区域重绘会改变画布内容,描边填的落笔前快照失效
+    if self._fill_stroke_snap then
+        self._fill_stroke_snap:free()
+        self._fill_stroke_snap = nil
+    end
     if not self.canvas_bb or not region then
         return
     end
@@ -762,6 +767,9 @@ local function wrapHandler(orig)
         local ok, err = pcall(orig, self, ...)
         if not ok then
             self:_log("handler error:", tostring(err))
+            if self._traceFlow then
+                self:_traceFlow("ERR:" .. tostring(err):sub(1, 180))
+            end
         end
         return true
     end

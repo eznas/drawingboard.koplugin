@@ -923,6 +923,7 @@ function shapes.drawFilledAlpha(bb, el, color, ox, oy)
 end
 
 function shapes.drawElement(bb, el, color, ox, oy)
+    local Blitbuffer = require("ffi/blitbuffer")
     local kind = el.kind
     -- v62j:半透明实心形状走单次合成(见 drawFilledAlpha;tmp 递归时 bb 是真 BB 不进此分支)
     if el.filled and (kind == "rect" or kind == "poly" or kind == "circle")
@@ -936,15 +937,66 @@ function shapes.drawElement(bb, el, color, ox, oy)
         return shapes.drawFilledAlpha(bb, el, color, ox, oy)
     end
     if kind == "fill" then
-        -- 洪泛填充结果:逐行 span 复写(区域重绘/撤销重放精确还原)。
-        -- 直接遍历 span:不同行的 span 互不影响(同行的多段互不重叠),不用按行聚表
-        -- 再排序 —— 旧版每行建一个小表 + 排序,整幅背景填(上千行)每次重放上千次
-        -- 分配;元素一多、每次落笔提交都重放一次,真机上就是"笔画多了刷新变慢"
+        -- 填充元素高速重放:原先逐行调 bb:paintRect(每次经过 getBoundedRect + C FFI 函数调用),
+        -- 一个覆盖半屏的 fill 有几千个 span,几十个叠加元素在区域重绘时达数万次调用,真机可卡十几秒。
+        -- 1) 原生 BB8(rotation=0, inverse=0, 非透明代理):直接按行写像素内存(8字节对齐块写加速);
+        -- 2) 半透明代理(__dp_alpha < 255):用 LUT 混合直接写目标 BB 内存(不再需要临时大 BB 合成);
+        -- 3) 兜底才走原 paintRect 逐行路径(旋转/inverse 非默认或画布 BB 类型非 BB8)。
         ox = ox or 0
         oy = oy or 0
-        local bw, bh = bb:getWidth(), bb:getHeight()
         local spans = el.spans
-        for i = 1, #spans do
+        local nsp = #spans
+        local ink = color:getColor8().a
+        local direct_bb = (type(bb) == "table" and not bb.__dp_real and bb.getType
+            and bb:getType() == Blitbuffer.TYPE_BB8 and bb:getRotation() == 0 and bb:getInverse() == 0) and bb or nil
+        if direct_bb then
+            local ffi = require("ffi")
+            local base = ffi.cast("uint8_t*", direct_bb.data)
+            local stride = direct_bb.stride
+            local bw, bh = direct_bb:getWidth(), direct_bb:getHeight()
+            for i = 1, nsp do
+                local sp = spans[i]
+                local yy = sp[1] + oy
+                if yy >= 0 and yy < bh then
+                    local xa = math.floor(sp[2]) + ox
+                    local xb = math.floor(sp[3]) + ox
+                    if xa < 0 then xa = 0 end
+                    if xb >= bw then xb = bw - 1 end
+                    if xb >= xa then
+                        local row = base + stride * yy
+                        for xx = xa, xb do row[xx] = ink end
+                    end
+                end
+            end
+            return
+        end
+        if type(bb) == "table" and bb.__dp_real and bb.__dp_alpha then
+            local real = bb.__dp_real
+            if real:getType() == Blitbuffer.TYPE_BB8 and real:getRotation() == 0 and real:getInverse() == 0 then
+                local ffi = require("ffi")
+                local base = ffi.cast("uint8_t*", real.data)
+                local stride = real.stride
+                local a255 = bb.__dp_alpha
+                local mode = bb.__dp_blend or "normal"
+                local lut = shapes.buildBlendLUT(mode, ink, a255)
+                local bw, bh = real:getWidth(), real:getHeight()
+                for i = 1, nsp do
+                    local sp = spans[i]
+                    local yy = sp[1] + oy
+                    if yy >= 0 and yy < bh then
+                        local xa = math.floor(sp[2]) + ox
+                        local xb = math.floor(sp[3]) + ox
+                        if xa < 0 then xa = 0 end
+                        if xb >= bw then xb = bw - 1 end
+                        local row = base + stride * yy
+                        for xx = xa, xb do row[xx] = lut[row[xx]] end
+                    end
+                end
+                return
+            end
+        end
+        local bw, bh = bb:getWidth(), bb:getHeight()
+        for i = 1, nsp do
             local sp = spans[i]
             local yy = sp[1] + oy
             if yy >= 0 and yy < bh then

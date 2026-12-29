@@ -102,6 +102,7 @@ end
 -- 旧状态画布留作缓存——交替显隐(对比图层)第 2 次起全部命中。
 -- 画布尺寸不符(理论只在换屏/重建后)或无缓存时退化为一次普通重放
 function M:_applyVisibilityToggle()
+    if self._fill_stroke_snap then self._fill_stroke_snap:free(); self._fill_stroke_snap = nil end
     local new_mask = self:_visibleMask()
     local old_mask = self._canvas_mask or new_mask
     local cw, ch = self.canvas_w, self.canvas_h

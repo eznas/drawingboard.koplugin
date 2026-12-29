@@ -75,6 +75,10 @@ function M:_renderStrokeTail(s)
     local minx, miny, maxx, maxy
     local sx, sy, sk, ex, ey -- 本批第一段起点/段号/末段终点(用于 _segRegion 裁剪)
     if not s._tip_drawn then
+        if self.tool == "fill" and not s._fill_snap_taken then
+            s._fill_snap_taken = true
+            self:_takeFillSnap()
+        end
         -- 起点全宽笔触(按下即见;起笔即全宽,起笔处的小圆弧清晰可见)。
         -- 它的范围也计入返回值:调用方靠这个包围盒并入 _stroke_region —— 只画了起笔
         -- 圆点、还没到能渲染线段(需右邻点)的那次调用曾返回 nil,于是"起笔立即刷新"
@@ -285,6 +289,29 @@ function M:_freeAlphaStrokeSnap()
     end
 end
 
+function M:_freeFillSnap()
+    if self._fill_stroke_snap then
+        self._fill_stroke_snap:free()
+        self._fill_stroke_snap = nil
+    end
+end
+
+-- 描边填落笔前画布快照:收笔擦除路径时一次 C 层 blit 恢复区域,免去把区域内大量旧笔画
+-- 全部 Catmull-Rom 重画一遍(大量笔画时描边填卡顿主因)。任何外部元素提交/区域重绘/
+-- 图层显隐切换都会通过 _pushUndo / _redrawRegion / _invalidateVisCache 作废该快照。
+function M:_takeFillSnap()
+    if self._fill_stroke_snap then
+        self._fill_stroke_snap:free()
+        self._fill_stroke_snap = nil
+    end
+    if not self.canvas_bb then
+        return
+    end
+    local snap = Blitbuffer.new(self.canvas_w, self.canvas_h, Blitbuffer.TYPE_BB8)
+    snap:blitFullFrom(self.canvas_bb)
+    self._fill_stroke_snap = snap
+end
+
 function M:_flushStrokeRepaint()
     if self._stroke_repaint_fn then
         UIManager:unschedule(self._stroke_repaint_fn)
@@ -328,6 +355,7 @@ function M:_thinPoints(points)
 end
 
 function M:_finishStroke(x, y)
+    if self._brush_cont then self._brush_cont.t = time.now() end
     local s = self._stroke
     self._stroke = nil
     if not s then
@@ -475,13 +503,14 @@ end
 
 -- 快速轻触/轻点产生的墨点(单点笔画,可撤销;防抖不拦截主动轻点)
 function M:_commitDot(x, y)
+    local cgray, cwidth = self:_brushGrayWidth()
     local el = {
         kind = "freehand",
         points = shapes.packPoints({ x, y }),
-        gray = self:_resolveGray(),
+        gray = cgray,
         alpha = self:_resolveAlpha(),
         blend = self.alpha_blend,
-        width = self:_resolveWidth(),
+        width = cwidth,
         tip = self.tip,
     }
     table.insert(self.elements, el)
@@ -942,54 +971,86 @@ function M:_floodFillSpans(bb, sx, sy, tol)
     end
     local target = p0.a
     local edge_tol = const.FILL_EDGE_TOLERANCE
-    local function pval(px, py)
-        local p = bb:getPixel(px, py)
-        return p and p.a or -1
+
+    -- 性能根治:原版用 bb:getPixel 每像素创建 Color8 对象(单像素被调 4~8 次,百万像素=数百万次 C/Lua 对象分配),
+    -- 且用 seen[y] 区间列表线性查重 O(k^2)(笔画多导致同行碎段上千时退化成几十万次比较),真机卡十几秒。
+    -- 改为 FFI 直读像素字节(零对象创建) + visited 字节标记数组(每像素终生只入栈一次,无重复段)。
+    local ffi = require("ffi")
+    local base = ffi.cast("uint8_t*", bb.data)
+    local stride = bb.stride
+    local visited = ffi.new("uint8_t[?]", bw * bh)
+
+    local function fillable_at(pos, ref)
+        local a = base[pos]
+        if math.abs(a - target) > tol then return false end
+        if ref and math.abs(a - ref) > edge_tol then return false end
+        return true
     end
-    local function fillable(px, py, ref)
-        local a = pval(px, py)
-        return a >= 0 and math.abs(a - ref) <= edge_tol and math.abs(a - target) <= tol
-    end
+
+    local stack = { (sy * bw + sx) }
+    local top = 1
+    visited[sy * bw + sx] = 1
     local spans = {}
-    local seen = {} -- seen[y] = 已处理的 {x0,x1} 列表
-    local function overlaps(y, x0, x1)
-        local list = seen[y]
-        if not list then
-            return false
+
+    while top > 0 do
+        local code = stack[top]
+        top = top - 1
+        local y = math.floor(code / bw)
+        local x = code - y * bw
+        local row = y * stride
+        local off = y * bw
+        -- 向左右扩展当前行连续可填段(像素邻接差 <= edge_tol)
+        local x0 = x
+        local ref = base[row + x0]
+        while x0 - 1 >= 0 do
+            local a = base[row + x0 - 1]
+            if visited[off + x0 - 1] == 1 or math.abs(a - target) > tol or math.abs(a - ref) > edge_tol then break end
+            x0 = x0 - 1
+            ref = a
         end
-        for _, s in ipairs(list) do
-            if x1 >= s[1] and x0 <= s[2] then
-                return true
-            end
+        local x1 = x
+        ref = base[row + x1]
+        while x1 + 1 < bw do
+            local a = base[row + x1 + 1]
+            if visited[off + x1 + 1] == 1 or math.abs(a - target) > tol or math.abs(a - ref) > edge_tol then break end
+            x1 = x1 + 1
+            ref = a
         end
-        return false
-    end
-    local stack = { { sy, sx, sx } }
-    while #stack > 0 do
-        local seg = table.remove(stack)
-        local y, x0, x1 = seg[1], seg[2], seg[3]
-        local e0, e1 = x0, x1 -- 当前行向两侧扩展(与相邻像素比)
-        while e0 - 1 >= 0 and fillable(e0 - 1, y, pval(e0, y)) do e0 = e0 - 1 end
-        while e1 + 1 < bw and fillable(e1 + 1, y, pval(e1, y)) do e1 = e1 + 1 end
-        if not overlaps(y, e0, e1) then
-            if not seen[y] then seen[y] = {} end
-            table.insert(seen[y], { e0, e1 })
-            table.insert(spans, { y, e0, e1 })
-            for _, ny in ipairs({ y - 1, y + 1 }) do -- 上下相邻行找新种子段(与正上/下方像素比)
-                if ny >= 0 and ny < bh then
-                    local nx = e0
-                    while nx <= e1 do
-                        if fillable(nx, ny, pval(nx, y)) then
-                            local s0, s1 = nx, nx
-                            while s0 - 1 >= e0 and fillable(s0 - 1, ny, pval(s0, ny)) do s0 = s0 - 1 end
-                            while s1 + 1 <= e1 and fillable(s1 + 1, ny, pval(s1, ny)) do s1 = s1 + 1 end
-                            if not overlaps(ny, s0, s1) then
-                                table.insert(stack, { ny, s0, s1 })
-                            end
-                            nx = s1 + 1
-                        else
-                            nx = nx + 1
+        -- 标记本行 [x0, x1] 已处理并收集为 span
+        for xx = x0, x1 do visited[off + xx] = 1 end
+        spans[#spans + 1] = { y, x0, x1 }
+
+        -- 向上下相邻行寻找未访问且可填的连续段压栈(遇到已访问/边界即断开,段之间不重叠)
+        for _, ny in ipairs({ y - 1, y + 1 }) do
+            if ny >= 0 and ny < bh then
+                local nrow = ny * stride
+                local noff = ny * bw
+                local nx = x0
+                while nx <= x1 do
+                    local a = base[nrow + nx]
+                    if visited[noff + nx] == 0 and math.abs(a - target) <= tol then
+                        local refn = a
+                        local s0 = nx
+                        -- 向左在未被访问且连通区域内找边界(限制不越过本行段太远)
+                        while s0 - 1 >= x0 and visited[noff + s0 - 1] == 0 do
+                            local av = base[nrow + s0 - 1]
+                            if math.abs(av - target) > tol or math.abs(av - refn) > edge_tol then break end
+                            refn = av
+                            s0 = s0 - 1
                         end
+                        refn = a
+                        local s1 = nx
+                        while s1 + 1 <= x1 and visited[noff + s1 + 1] == 0 do
+                            local av = base[nrow + s1 + 1]
+                            if math.abs(av - target) > tol or math.abs(av - refn) > edge_tol then break end
+                            refn = av
+                            s1 = s1 + 1
+                        end
+                        top = top + 1
+                        stack[top] = noff + math.floor((s0 + s1) / 2)
+                        nx = s1 + 1
+                    else
+                        nx = nx + 1
                     end
                 end
             end
@@ -1014,8 +1075,34 @@ function M:_fillAt(x, y)
     self:_pushUndo({ kind = "add", el = el })
     self:_clearRedo()
     local region = self:_elementRegion(el)
-    self:_redrawRegion(region)
-    UIManager:setDirty(self, "[partial]", region)
+    local alpha_val = (el.alpha or 1) * ((self.layer_alpha and self.layer_alpha[self.active_layer]) or 1)
+    local upper_overlap = false
+    if region then
+        for li = (self.active_layer or 1) + 1, const.LAYER_COUNT do
+            if self.layer_visible[li] and self.layers[li] then
+                for _, uel in ipairs(self.layers[li]) do
+                    local b = uel._bbox
+                    if b and b.x0 <= region.x + region.w and b.x1 >= region.x
+                        and b.y0 <= region.y + region.h and b.y1 >= region.y then
+                        upper_overlap = true; break
+                    end
+                end
+            end
+            if upper_overlap then break end
+        end
+    else
+        upper_overlap = true
+    end
+    if alpha_val >= 0.999 and not upper_overlap then
+        -- 不透明且上层无相交遮挡:直接覆盖画在画布上,跳过重放区域内所有旧元素
+        shapes.drawElement(self.canvas_bb, el, Blitbuffer.gray(el.gray))
+        if self._invalidateVisCache then self:_invalidateVisCache() end
+    else
+        self:_redrawRegion(region)
+    end
+    if region then
+        UIManager:setDirty(self, "[partial]", region)
+    end
     self:_log("fill at", x, y, #spans, "spans")
 end
 
@@ -1024,36 +1111,60 @@ end
 -- 返回 span 列表 { {y, x0, x1}, ... }(自交路径如 8 字形按偶奇规则分块)
 function M:_polygonFillSpans(pts)
     local spans = {}
-    -- 接受打包字串(已提交 fill 的 src_points)或扁平 double 表(提交时的 smooth)
-    local cast, n = shapes.pointCast(pts)
+    local cast = shapes.unpackPoints(type(pts) == "string" and pts or shapes.packPoints(pts))
+    local n = #cast / 2
     if n < 3 then
         return spans
     end
+    -- 预建非水平边表并按起止 y 排序(开区间 (ymin,ymax] 与旧半开区间规则等价),
+    -- 每行只遍历活跃边(活动边表 AET),避免 3200 顶点路径每行扫全部 3200 条边的 O(H*N) 开销。
     local y_min, y_max = math.huge, -math.huge
+    local edges = {}
     for i = 1, n do
-        local y = cast[2*i-1]
-        if y < y_min then y_min = y end
-        if y > y_max then y_max = y end
+        local j = (i % n) + 1
+        local ax, ay = cast[2*i-1], cast[2*i]
+        local bx, by = cast[2*j-1], cast[2*j]
+        if ay ~= by then
+            -- 保留原始端点顺序计算交点(与旧实现逐位浮点一致);仅激活区间用 ymin..ymax
+            local ymin, ymax = ay, by
+            if ay > by then ymin, ymax = by, ay end
+            if ymin < y_min then y_min = ymin end
+            if ymax > y_max then y_max = ymax end
+            edges[#edges + 1] = { ymin, ymax, ax, ay, bx - ax, by - ay }
+        end
     end
+    table.sort(edges, function(a, b) return a[1] < b[1] end)
+    local active = {}
+    local ei, ne = 1, #edges
     for y = math.floor(y_min), math.ceil(y_max) do
-        local xs = {}
-        for i = 1, n do
-            local j = (i % n) + 1
-            local ax, ay = cast[2*i-2], cast[2*i-1]
-            local bx, by = cast[2*j-2], cast[2*j-1]
-            if (ay <= y and by > y) or (by <= y and ay > y) then
-                table.insert(xs, ax + (y - ay) * (bx - ax) / (by - ay))
+        for k = #active, 1, -1 do
+            if y >= active[k][2] then
+                table.remove(active, k)
             end
         end
-        table.sort(xs)
-        local i = 1
-        while i < #xs do
-            local x0 = math.ceil(xs[i] - 0.5)
-            local x1 = math.floor(xs[i + 1] + 0.5)
-            if x1 >= x0 then
-                table.insert(spans, { y, x0, x1 })
+        while ei <= ne and edges[ei][1] <= y do
+            if edges[ei][2] > y then -- 极短边(两端点间不跨整数行)跳过不激活
+                active[#active + 1] = edges[ei]
             end
-            i = i + 2
+            ei = ei + 1
+        end
+        local m = #active
+        if m >= 2 then
+            local xs = {}
+            for k = 1, m do
+                local e = active[k]
+                xs[k] = e[3] + (y - e[4]) * e[5] / e[6]
+            end
+            table.sort(xs)
+            local i = 1
+            while i < #xs do
+                local x0 = math.ceil(xs[i] - 0.5)
+                local x1 = math.floor(xs[i + 1] + 0.5)
+                if x1 >= x0 then
+                    spans[#spans + 1] = { y, x0, x1 }
+                end
+                i = i + 2
+            end
         end
     end
     return spans
@@ -1115,55 +1226,134 @@ end
 -- 路径不作为元素提交;按自身几何(偶奇规则)算内部,不理会画布其他笔画;
 -- 退化(点数不足/共线)时清掉路径墨迹、不留任何东西。
 function M:_commitFillPath(s)
-    self:_freeAlphaStrokeSnap() -- fill 不消费快照:提交时立即释放,避免全屏 BB 常驻
-    if not s or not s.points or #s.points < 6 then -- 不足 3 点(扁平数组 6 数)
-        -- 退化路径:白刷已画的路径墨迹,不留路径也不留填充
-        if s then
-            local region = self:_elementRegion(s)
-            if region then
-                self:_redrawRegion(region)
-                UIManager:setDirty(self, "[partial]", region)
-            end
+    local _fp_t0 = os.clock()
+    local function _fpCheck(tag)
+        local ms = (os.clock() - _fp_t0) * 1000
+        if ms > 1500 then
+            pcall(function()
+                local f = io.open(self.log_path or "/tmp/fill_perf.log", "a")
+                if f then f:write(string.format("SLOW_FILL %s %.0fms elements=%d spans=%d\n", tag, ms, #self.elements, s and s.points and #s.points/2 or 0)); f:close() end
+            end)
         end
+    end
+    local fill_snap = self._fill_stroke_snap
+    self._fill_stroke_snap = nil
+    self:_freeAlphaStrokeSnap()
+    local function restoreRegion(region)
+        if not region then return end
+        if fill_snap then
+            self.canvas_bb:blitFrom(fill_snap, region.x, region.y,
+                region.x, region.y, region.w, region.h)
+            if self._invalidateVisCache then
+                self:_invalidateVisCache()
+            end
+        else
+            self:_redrawRegion(region)
+        end
+        UIManager:setDirty(self, "[partial]", region)
+    end
+    if not s or not s.points or #s.points < 6 then
+        if s and self.canvas_bb then
+            restoreRegion(self:_elementRegion(s))
+        end
+        if fill_snap then fill_snap:free() end
         return
     end
-    -- 取消挂起的笔画节流(避免收笔后僵尸定时器多刷一次旧区域)
     if self._stroke_repaint_fn then
         UIManager:unschedule(self._stroke_repaint_fn)
         self._stroke_repaint_fn = nil
     end
     self._stroke_repaint_pending = false
     self._stroke_region = nil
-    -- 画时路径墨迹区域(此时末点仍是原落点,覆盖全部已画墨迹)
     local path_region = self:_elementRegion(s)
     local pts = s.points
-    -- 不吸附末点(保留原落笔点):闭合由 _smoothClosedPath 循环处理,
-    -- 落笔趋势自然延续到起点,闭合处无"吸附直线段"造成的尖峰
     local smooth = self:_smoothClosedPath(pts)
     local spans = self:_polygonFillSpans(smooth)
     if #spans == 0 then
-        -- 共线退化:清掉路径墨迹,不留填充
-        if path_region then
-            self:_redrawRegion(path_region)
-            UIManager:setDirty(self, "[partial]", path_region)
+        if self.canvas_bb then
+            restoreRegion(path_region)
         end
+        if fill_snap then fill_snap:free() end
         return
     end
-    -- src_points 保存平滑后源顶点(打包字串,与 freehand points 同存储):
-    -- 后续旋转/缩放只变换顶点重算 spans,不再从量化 span 反建几何,
-    -- 避免逐次变换向外漂移(穿模细线);取整误差 ≤0.5px/次(有界)
     local el = { kind = "fill", spans = spans, src_points = shapes.packPoints(smooth),
         gray = s.gray or self:_resolveGray(), alpha = s.alpha or self:_resolveAlpha(),
         blend = s.blend or self.alpha_blend }
     table.insert(self.elements, el)
     self:_cacheBBox(el)
-    self:_pushUndo({ kind = "add", el = el }) -- 单条撤销记录(一次撤销即清空填充)
+    self:_pushUndo({ kind = "add", el = el })
     self:_clearRedo()
-    -- 白刷 路径区域∪填充区域 并重绘:fill 元素被重绘,路径非元素不重绘 → 路径墨迹消失
+    -- 快路径:当前层之上没有需要保持遮挡的可见内容、且快照在绘制期间未被作废时,
+    -- 用落笔前快照恢复路径区域(一次 blit)+ 直接画本次填充面,跳过重放区域内所有旧元素。
+    local active = self.active_layer or const.LAYER_DEFAULT
     local region = self:_mergeRegions(path_region, self:_elementRegion(el))
+    local region_int = nil
+    if region and self.canvas_w and self.canvas_h then
+        local rx0 = math.max(0, math.floor(region.x))
+        local ry0 = math.max(0, math.floor(region.y))
+        local rx1 = math.min(self.canvas_w, math.ceil(region.x + region.w))
+        local ry1 = math.min(self.canvas_h, math.ceil(region.y + region.h))
+        if rx1 > rx0 and ry1 > ry0 then
+            region_int = { x = rx0, y = ry0, w = rx1 - rx0, h = ry1 - ry0 }
+        end
+    end
+    local alpha_val = (el.alpha or 1) * ((self.layer_alpha and self.layer_alpha[active]) or 1)
+    -- 有快照且本次填充不透明:恢复快照 -> 画本次填充 -> 只补画比当前层高的可见图层相交元素,
+    -- 绝不重放同层/下层海量旧笔画。上层半透明叠加顺序依然严格按"先填充后上层"执行,结果与 _redrawRegion 逐像素一致。
+    if fill_snap and region_int
+        and fill_snap:getWidth() == self.canvas_w and fill_snap:getHeight() == self.canvas_h then
+        local rx0, ry0, rw, rh = region_int.x, region_int.y, region_int.w, region_int.h
+        local uppers = {}
+        for li = active + 1, const.LAYER_COUNT do
+            if self.layer_visible[li] and self.layers[li] then
+                for _, uel in ipairs(self.layers[li]) do
+                    local b = uel._bbox
+                    if b and b.x0 <= rx0 + rw and b.x1 >= rx0 and b.y0 <= ry0 + rh and b.y1 >= ry0 then
+                        local ua = (uel.alpha or 1) * ((self.layer_alpha and self.layer_alpha[li]) or 1)
+                        if ua < 0.999 then
+                            uppers = nil -- translucent upper ink cannot be replayed over a snapshot that already contains it
+                            break
+                        end
+                        uppers[#uppers + 1] = { el = uel, li = li }
+                    end
+                end
+            end
+            if not uppers then break end
+        end
+        if not uppers then
+            if fill_snap then fill_snap:free() end
+            self:_redrawRegion(region)
+            UIManager:setDirty(self, "[partial]", region)
+            _fpCheck("redraw_alpha_upper")
+            return
+        end
+        local tmp = Blitbuffer.new(rw, rh, Blitbuffer.TYPE_BB8)
+        tmp:blitFrom(fill_snap, 0, 0, rx0, ry0, rw, rh)
+        shapes.drawElement(self:_alphaBB(tmp, el, active), el, Blitbuffer.gray(el.gray), -rx0, -ry0)
+        for _, u in ipairs(uppers) do
+            local uel, li = u.el, u.li
+            if uel.kind == "text" and self._drawTextTo then
+                local t = {}
+                for k, v in pairs(uel) do t[k] = v end
+                t.x = (uel.x or 0) - rx0
+                t.y = (uel.y or 0) - ry0
+                self:_drawTextTo(tmp, t, li)
+            else
+                shapes.drawElement(self:_alphaBB(tmp, uel, li), uel, Blitbuffer.gray(uel.gray or 1), -rx0, -ry0)
+            end
+        end
+        self.canvas_bb:blitFrom(tmp, rx0, ry0, 0, 0, rw, rh)
+        tmp:free()
+        if self._invalidateVisCache then self:_invalidateVisCache() end
+        fill_snap:free()
+        UIManager:setDirty(self, "[partial]", region)
+        _fpCheck(#uppers > 0 and "snap_upper" or "snap")
+        return
+    end
+    if fill_snap then fill_snap:free() end
     self:_redrawRegion(region)
     UIManager:setDirty(self, "[partial]", region)
-    self:_log("fill closed path", #spans, "spans")
+    _fpCheck("redraw")
 end
 
 return M

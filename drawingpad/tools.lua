@@ -2,6 +2,9 @@
 drawingpad.tools — 工具状态与切换方法(DrawingCanvas 混合模块)。
 --]]
 
+local time = require("ui/time")
+local const = require("drawingpad.const")
+
 local M = {}
 
 -- 切工具:清理进行中状态/选中/挂起任务,同步按钮标签与状态栏。
@@ -98,6 +101,20 @@ function M:_resolveWidth()
         return self.width
     end
     return self:_randomLeveled(self.width_min, self.width_max, self.width_levels)
+end
+
+-- 连笔防抖:距上次落笔/收笔不超过 BRUSH_CONTINUITY_MS 时,随机模式也复用上一笔灰度与粗细
+function M:_brushGrayWidth()
+    local now = time.now()
+    local c = self._brush_cont
+    local window = time.ms(const.BRUSH_CONTINUITY_MS or 350)
+    if c and now - c.t <= window then
+        c.t = now
+        return c.gray, c.width
+    end
+    local g, w = self:_resolveGray(), self:_resolveWidth()
+    self._brush_cont = { gray = g, width = w, t = now }
+    return g, w
 end
 
 -- 长按透明度:切换 固定/随机 模式(随机:每次落笔从 [min,max] 均分 N 级随机取)

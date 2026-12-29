@@ -38,6 +38,7 @@ end
 
 -- 压入撤销记录;超过 UNDO_LIMIT 丢弃最旧(防内存无限增长)
 function M:_pushUndo(rec)
+    if self._fill_stroke_snap then self._fill_stroke_snap:free(); self._fill_stroke_snap = nil end
     table.insert(self.undo, rec)
     if #self.undo > const.UNDO_LIMIT then
         table.remove(self.undo, 1)
