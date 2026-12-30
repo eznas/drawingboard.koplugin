@@ -93,7 +93,7 @@ local IMAGE_FIT_RATIO = 0.9
 local STANDBY_HOLD_SECONDS = 60
 
 -- 撤销栈上限:超过后丢弃最旧记录,防止长时间绘画内存无限增长
-local UNDO_LIMIT = 100
+local UNDO_LIMIT = 1000
 
 -- 单笔点数上限:超过后收笔时均匀抽稀(保首尾)。慢笔画/长时间连续画会产生大量
 -- 1px 内的密集点,收敛后单笔内存与橡皮/保存的扫描成本都有限,长会话不再线性放大
