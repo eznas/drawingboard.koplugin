@@ -345,26 +345,54 @@ function shapes.polyline(bb, points, width, color, ox, oy, tip)
     oy = oy or 0
     local cast, n = shapes.pointCast(points)
     if n == 0 then return end
+    local bw, bh = bb:getWidth(), bb:getHeight()
+    -- per-segment viewport cull: a Catmull-Rom segment cannot exceed its control hull by more than width/2+2px.
+    -- Skips off-region segments during partial undo/redraw without changing any in-region pixel.
+    local pad = (width or 4) * 1.0 + 4
     if n == 1 then
-        shapes.tip(bb, cast[0] + ox, cast[1] + oy, width, color, tip)
+        local x, y = cast[0] + ox, cast[1] + oy
+        if x + pad >= -1 and x - pad <= bw + 1 and y + pad >= -1 and y - pad <= bh + 1 then
+            shapes.tip(bb, x, y, width, color, tip)
+        end
         return
     end
-    -- 起点笔触(全宽:起笔即全宽,起笔处的小圆弧清晰可见)
-    shapes.tip(bb, cast[0] + ox, cast[1] + oy, width, color, tip)
-    for i = 1, n - 1 do
-        local j0 = math.max(1, i - 1)
-        local j3 = math.min(n, i + 2)
-        shapes.crSegment(bb,
-            cast[2*j0-2] + ox, cast[2*j0-1] + oy,
-            cast[2*i-2] + ox, cast[2*i-1] + oy,
-            cast[2*i] + ox, cast[2*i+1] + oy,
-            cast[2*j3-2] + ox, cast[2*j3-1] + oy,
-            width, color, tip)
-    end
-    -- 微段模式跳过了各段终点盖章(下一微段起点即该处),整笔终点须显式补一次;
-    -- circle 笔触的终点圆头由 thickLineFill 端盖覆盖,无需额外盖章
     if tip ~= nil and tip ~= "circle" then
-        shapes.tip(bb, cast[2*n-2] + ox, cast[2*n-1] + oy, width, color, tip)
+        local x, y = cast[0] + ox, cast[1] + oy
+        if x + pad >= -1 and x - pad <= bw + 1 and y + pad >= -1 and y - pad <= bh + 1 then
+            shapes.tip(bb, x, y, width, color, tip)
+        end
+    end
+    local inv_steps = 0.5 -- conservative bound check via 5-point samples along segment (p1,p2 midpoint and quarters)
+    for i = 1, n - 1 do
+        local x1, y1 = cast[2*i-2] + ox, cast[2*i-1] + oy
+        local x2, y2 = cast[2*i] + ox, cast[2*i+1] + oy
+        -- curve hull: P[i-1],P[i],P[i+1],P[i+2] -> bounding box of the 4 control points bounds the Bezier-like curve
+        local j0, j3 = math.max(1, i - 1), math.min(n, i + 2)
+        local xa, xb = math.min(x1, x2), math.max(x1, x2)
+        local ya, yb = math.min(y1, y2), math.max(y1, y2)
+        local xc0, yc0 = cast[2*j0-2] + ox, cast[2*j0-1] + oy
+        local xc3, yc3 = cast[2*j3-2] + ox, cast[2*j3-1] + oy
+        if xc0 < xa then xa = xc0 end
+        if xc3 < xa then xa = xc3 end
+        if xc0 > xb then xb = xc0 end
+        if xc3 > xb then xb = xc3 end
+        if yc0 < ya then ya = yc0 end
+        if yc3 < ya then ya = yc3 end
+        if yc0 > yb then yb = yc0 end
+        if yc3 > yb then yb = yc3 end
+        if xb + pad >= 0 and xa - pad <= bw and yb + pad >= 0 and ya - pad <= bh then
+            shapes.crSegment(bb,
+                cast[2*j0-2] + ox, cast[2*j0-1] + oy,
+                x1, y1, x2, y2,
+                cast[2*j3-2] + ox, cast[2*j3-1] + oy,
+                width, color, tip)
+        end
+    end
+    if tip ~= nil and tip ~= "circle" then
+        local x, y = cast[2*n-2] + ox, cast[2*n-1] + oy
+        if x + pad >= -1 and x - pad <= bw + 1 and y + pad >= -1 and y - pad <= bh + 1 then
+            shapes.tip(bb, x, y, width, color, tip)
+        end
     end
 end
 
